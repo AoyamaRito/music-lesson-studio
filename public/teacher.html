@@ -40,11 +40,11 @@
   header h1 .note { color: var(--accent); }
   .today-label { color: var(--ink-3); font-size: 13px; }
   .updated { color: var(--ink-3); font-size: 12px; margin-left: auto; }
-  .student-link { color: var(--accent-dark); font-size: 13px; text-decoration: none; border: 1px solid var(--accent-soft); background: var(--accent-soft); border-radius: 999px; padding: 6px 14px; white-space: nowrap; min-height: 32px; display: inline-flex; align-items: center; }
-  .student-link:hover { background: var(--accent-dark); color: #fff; }
   .head-actions { display: flex; align-items: center; gap: 8px; }
   .auto-toggle { background: none; border: 1px solid var(--line); color: var(--ink-2); border-radius: 999px; padding: 5px 12px; font-size: 12px; cursor: pointer; font-family: inherit; min-height: 32px; }
   .auto-toggle.on { border-color: var(--accent); color: var(--accent-dark); background: var(--accent-soft); }
+  .student-link { color: var(--accent-dark); font-size: 13px; text-decoration: none; border: 1px solid var(--accent-soft); background: var(--accent-soft); border-radius: 999px; padding: 6px 14px; white-space: nowrap; display: inline-flex; align-items: center; }
+  .student-link:hover { background: var(--accent-dark); color: #fff; }
   nav { display: flex; gap: 4px; flex-wrap: wrap; }
   nav button {
     appearance: none; background: none; border: 0; color: var(--ink-2);
@@ -248,10 +248,8 @@ async function refresh() {
   const u = $('#updated-label');
   if (u) u.textContent = `更新 ${new Date().toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' })}`;
 }
-
 function setupAuto() {
-  const btn = $('#auto-toggle');
-  if (!btn) return;
+  const btn = $('#auto-toggle'); if(!btn) return;
   let on = true;
   const apply = () => {
     btn.classList.toggle('on', on);
@@ -266,8 +264,6 @@ function setupAuto() {
 
 function render() {
   $('#today-label').textContent = `本日 ${S.today}`;
-
-  // ナビバッジ（承認待ち件数・未払い停止件数）
   const nb1 = $('#nav-approvals'), nb2 = $('#nav-billing');
   if (nb1) { const n = (S.pendingApprovals || []).length; nb1.textContent = n; nb1.hidden = n === 0; }
   if (nb2) { const n = (S.remaining || []).filter((r) => r.stopped).length; nb2.textContent = n; nb2.hidden = n === 0; }
