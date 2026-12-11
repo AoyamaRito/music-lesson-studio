@@ -288,7 +288,8 @@ async function handle(req, res) {
     return res.end(html);
   };
   try {
-    if (req.method === 'GET' && (p === '/' || p === '/teacher')) {
+    if (req.method === 'GET' && p === '/') return serve('lp.html'); // 暫定LP
+    if (req.method === 'GET' && p === '/teacher') {
       return serve('teacher.html');
     }
     if (req.method === 'GET' && p === '/student') { // 生徒画面（teacher と同様の静的配信）
