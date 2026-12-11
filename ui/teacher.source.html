@@ -132,6 +132,63 @@
     header, main { padding-left: 14px; padding-right: 14px; }
     .stat { flex: 1 1 100%; }
   }
+
+  /* ============================================================
+     コンクリート打ち抜きスキン — 黒 / 赤 / 白 ・ 直角 ・ フラット
+     ============================================================ */
+  :root {
+    --radius: 0;
+    --shadow: none;
+    --bg: #e9e7e3;            /* 打ち放コンクリート 的な暖灰 */
+    --surface: #f7f6f4;
+    --line: #c9c6c0;
+    --ink: #17181a;
+    --ink-2: #3e4143;
+    --ink-3: #7c7f81;
+    --accent: #17181a;        /* 黒（主ボタン・タブ） */
+    --accent-dark: #000;
+    --accent-soft: #dedbd5;   /* hover 等 */
+    --danger: #c1121f;
+    --danger-soft: #f6e6e7;
+    --wait: #c1121f;
+    --wait-soft: #f6e6e7;
+    --ok-soft: #dedbd5;
+  }
+  * , *::before, *::after { border-radius: 0 !important; box-shadow: none !important; }
+  body {
+    background:
+      /* 型枠コンクリートの細かなざらつき */
+      repeating-linear-gradient(0deg, rgba(0,0,0,.014) 0 2px, transparent 2px 5px),
+      repeating-linear-gradient(90deg, rgba(0,0,0,.008) 0 3px, transparent 3px 7px),
+      linear-gradient(180deg, #ebe9e5, #e3e1dc);
+  }
+  /* ヘッダ: 黒帯 */
+  header { background: #131417; border-bottom: 0; }
+  header h1 { color: #fff; letter-spacing: .08em; }
+  header h1 .note { color: #c1121f; }
+  .today-label, .updated { color: #a4a8ac; }
+  .auto-toggle { border: 1px solid #45484d; color: #d3d5d8; background: transparent; }
+  .auto-toggle.on { background: #c1121f; border-color: #c1121f; color: #fff; }
+  .student-link { background: transparent; border: 1px solid #5a5e63; color: #fff; }
+  .student-link:hover { background: #c1121f; border-color: #c1121f; color: #fff; }
+  nav button { color: #9ea2a6; border-bottom: 3px solid transparent; }
+  nav button:hover { background: #232529; color: #fff; }
+  nav button.active { color: #fff; border-bottom-color: #c1121f; }
+  .nav-badge { background: #c1121f; color: #fff; }
+  .nav-badge.warn { background: #c1121f; }
+  /* ボタン: 直角・黒 → hover 赤 */
+  .btn { background: var(--accent); color: #fff; border: 0; }
+  .btn:hover { background: #c1121f; }
+  .btn.sub { background: transparent; color: var(--ink); border: 1px solid var(--ink); }
+  .btn.sub:hover { background: var(--ink); color: #fff; }
+  .btn.quiet { background: transparent; color: var(--ink-2); border: 1px solid var(--line); }
+  .btn.quiet:hover { border-color: var(--ink); color: var(--ink); background: transparent; }
+  /* カード・テーブル: 素の罫線 */
+  .card, .table-card, form.inline, .empty { box-shadow: none; }
+  .empty { border: 1px solid var(--line); background: transparent; }
+  th { letter-spacing: .08em; text-transform: uppercase; }
+}
+
 <!-- <<< /BLOCK style -->
 
 <!-- >>> BLOCK markup type=markup -->

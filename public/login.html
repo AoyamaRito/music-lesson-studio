@@ -24,6 +24,24 @@
   .links { margin-top:22px; display:flex; gap:16px; justify-content:center; font-size:13px; }
   .links a { color:var(--ink-2); text-decoration:none; padding:8px; }
   .links a:hover { color:var(--accent-dark); text-decoration:underline; }
+
+  /* ---- コンクリート打ち抜きスキン ---- */
+  :root { --radius:0; --accent:#c1121f; --accent-dark:#8d0b14; --accent-soft:#dedbd5;
+          --ink:#17181a; --ink-2:#3e4143; --ink-3:#7c7f81; --bg:#e9e7e3; --line:#c9c6c0; }
+  *, *::before, *::after { border-radius:0 !important; box-shadow:none !important; }
+  body { background:
+    repeating-linear-gradient(0deg,rgba(0,0,0,.014) 0 2px,transparent 2px 5px),
+    repeating-linear-gradient(90deg,rgba(0,0,0,.008) 0 3px,transparent 3px 7px),
+    linear-gradient(180deg,#ebe9e5,#e3e1dc); }
+  .card { border:1px solid var(--line); border-top:4px solid #131417; }
+  .badge-demo { background:#131417; color:#fff; }
+  h1 { letter-spacing:.06em; }
+  .hint { background:#f0efec; color:var(--ink-2); border-left:3px solid var(--accent); }
+  .hint code { color:#c1121f; font-weight:700; background:transparent; }
+  input { border:1px solid var(--line); }
+  button { background:#17181a; }
+  button:hover { background:#c1121f; }
+  .links a:hover { color:#c1121f; }
 </style>
 </head>
 <body>

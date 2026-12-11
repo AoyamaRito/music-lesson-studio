@@ -42,6 +42,37 @@ button.act.primary{background:var(--accent);color:#fff;border-color:var(--accent
 .cand-list input[type="datetime-local"]{min-height:44px;font-size:14px;border:1px solid var(--line);border-radius:8px;padding:6px;max-width:100%;}
 .hidden{display:none;}
 footer{font-size:11px;color:var(--sub);text-align:center;padding:8px;}
+
+/* ==========================================================
+   コンクリート打ち抜きスキン — 黒 / 赤 / 白 ・ 直角 ・ フラット
+   ========================================================== */
+:root{
+  --ink:#17181a;--sub:#75797d;--line:#c9c6c0;--bg:#e9e7e3;--card:#f7f6f4;
+  --accent:#17181a;--ok:#17181a;--warn:#c1121f;--bad:#c1121f;
+}
+*,*::before,*::after{border-radius:0!important;box-shadow:none!important;}
+body{background:
+  repeating-linear-gradient(0deg,rgba(0,0,0,.014) 0 2px,transparent 2px 5px),
+  repeating-linear-gradient(90deg,rgba(0,0,0,.008) 0 3px,transparent 3px 7px),
+  linear-gradient(180deg,#ebe9e5,#e3e1dc);}
+header.app{background:#131417;color:#fff;}
+header.app h1{color:#fff;letter-spacing:.08em;}
+header.app h1 .dot{color:#c1121f;}
+header.app .next{color:#a4a8ac;}
+nav.tabs{background:#131417;}
+nav.tabs button{color:#9ea2a6;border-radius:0;}
+nav.tabs button:hover{color:#fff;background:#232529;}
+nav.tabs button[aria-selected="true"]{color:#fff;border-bottom:3px solid #c1121f;background:transparent;}
+.card{border:1px solid var(--line);}
+button.act{border-radius:0;border:1px solid var(--ink);color:var(--ink);background:transparent;}
+button.act:hover{background:var(--ink);color:#fff;}
+button.act.danger{border-color:#c1121f;color:#c1121f;}
+button.act.danger:hover{background:#c1121f;color:#fff;}
+button.act.primary{background:var(--accent);color:#fff;}
+button.act.primary:hover{background:#c1121f;border-color:#c1121f;}
+.steps li::before{border-radius:0;color:#fff;}
+.cand-list input[type="datetime-local"]{border-radius:0;}
+.alert{border-radius:0;}
 <!-- <<< /BLOCK style -->
 
 <!-- >>> BLOCK markup type=markup -->
