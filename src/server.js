@@ -336,7 +336,9 @@ async function handle(req, res) {
       if (!teacherAuthed) return guardTeacher();
       return sendJson(res, 200, apiConfirmAll());
     }
-    if (p.startsWith('/api/me/') || p === '/api/bookings' || p.startsWith('/api/bookings/') || p.startsWith('/api/applications/')) {
+    // @why: p === '/api/me'（末尾スラッシュ無し）も生徒APIとして取り扱う。startsWith('/api/me/') だけだと
+    //   GET /api/me（自分の情報・次のレッスン表示の入口）が 404 not found になり、画面ヘッダが常に「ログインが必要」になる。
+    if (p === '/api/me' || p.startsWith('/api/me/') || p === '/api/bookings' || p.startsWith('/api/bookings/') || p.startsWith('/api/applications/')) {
       return handleStudentApi(req, res, url, p);
     }
     if (req.method === 'POST') {

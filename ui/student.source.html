@@ -51,6 +51,7 @@ footer{font-size:11px;color:var(--sub);text-align:center;padding:8px;}
   --accent:#17181a;--ok:#17181a;--warn:#c1121f;--bad:#c1121f;
 }
 *,*::before,*::after{border-radius:0!important;box-shadow:none!important;}
+[hidden]{display:none!important;} /* @why: hidden属性の要素に他のdisplay指定があると隠れない（オーバーレイ対策） */
 body{background:
   repeating-linear-gradient(0deg,rgba(0,0,0,.014) 0 2px,transparent 2px 5px),
   repeating-linear-gradient(90deg,rgba(0,0,0,.008) 0 3px,transparent 3px 7px),
@@ -159,12 +160,63 @@ button.act.primary:hover{background:#c1121f;border-color:#c1121f;}
 
   <footer>仕様: 仕様書ドラフト §3.1〜§3.2・§3.4（残数3区分・締切は日本時間の暦日）</footer>
 </main>
+<div id="sid-overlay" style="display:none;position:fixed;inset:0;background:rgba(19,20,23,.82);align-items:center;justify-content:center;z-index:50;padding:20px;" role="dialog" aria-label="生徒ログイン">
+  <div style="background:#f7f6f4;border:1px solid #c9c6c0;border-top:4px solid #131417;max-width:380px;width:100%;padding:30px 26px;">
+    <span style="display:inline-block;background:#131417;color:#fff;font-size:12px;font-weight:700;padding:4px 14px;margin-bottom:14px;">デモ版</span>
+    <h2 style="font-size:19px;margin:0 0 6px;">♪ 生徒ログイン</h2>
+    <p style="font-size:12px;color:#7c7f81;margin:0 0 16px;">あなたの生徒IDを選ぶか入力してください。</p>
+    <div style="display:flex;gap:10px;margin-bottom:14px;">
+      <button data-sid="S1" style="flex:1;min-height:46px;border:1px solid #17181a;background:transparent;font-family:inherit;font-size:14px;font-weight:600;cursor:pointer;">サンプル 花子（S1）</button>
+      <button data-sid="S2" style="flex:1;min-height:46px;border:1px solid #17181a;background:transparent;font-family:inherit;font-size:14px;font-weight:600;cursor:pointer;">サンプル 太郎（S2）</button>
+    </div>
+    <div style="display:flex;gap:8px;">
+      <input id="sid-input" placeholder="生徒ID（例: S3）" style="flex:1;min-height:46px;border:1px solid #c9c6c0;padding:0 12px;font-family:inherit;font-size:15px;">
+      <button id="sid-submit" style="min-height:46px;background:#c1121f;color:#fff;border:0;font-weight:700;font-family:inherit;padding:0 20px;cursor:pointer;">ログイン</button>
+    </div>
+    <div id="sid-err" style="color:#c1121f;font-size:12px;margin-top:8px;min-height:16px;"></div>
+    <p style="font-size:11px;color:#7c7f81;margin:10px 0 0;">※ デモはIDのみでログインします（本番はパスワード認証に置換予定）。</p>
+  </div>
+</div>
 <!-- <<< /BLOCK markup -->
 
 <!-- >>> BLOCK script type=script -->
 'use strict';
 let product='60';
 let remainData=null,bookingData=null;
+
+// ---- 生徒ID（デモ）: URL ?studentId= → localStorage 保存 → 無ければオーバーレイで選択 ----
+// @why: 生徒APIは x-student-id ヘッダで本人を特定する。以前は画面がIDを持たず全APIが401で
+//   「ログインが必要です」のまま何もできなかった（実バグ）。デモは ID 選択式の簡易ログインとする。
+let SID = null;
+function loadSid() {
+  const q = new URLSearchParams(location.search).get('studentId');
+  if (q) { localStorage.setItem('demoSid', q); return q; }
+  return localStorage.getItem('demoSid');
+}
+function showStudentLogin() {
+  const ov = $('#sid-overlay'); if (!ov) return;
+  ov.style.display = 'flex';
+}
+function applySid(id) {
+  SID = id; localStorage.setItem('demoSid', id);
+  const ov = $('#sid-overlay'); if (ov) ov.style.display = 'none';
+  loadAll();
+}
+document.addEventListener('DOMContentLoaded', () => {
+  const cand = $('#sid-overlay button[data-sid]');
+  if (!cand) return;
+  const idInput = $('#sid-input');
+  $('#sid-overlay').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-sid]');
+    if (b) applySid(b.dataset.sid);
+  });
+  $('#sid-submit').addEventListener('click', () => {
+    const v = (idInput.value || '').trim().toUpperCase();
+    if (!v) { $('#sid-err').textContent = '生徒IDを入力してください'; return; }
+    applySid(v);
+  });
+  idInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#sid-submit').click(); });
+});
 
 /* >>> SHARED-HELPERS */
 
@@ -221,9 +273,33 @@ $('#confirmedList').addEventListener('click',async(e)=>{
     try{await api('/api/bookings/'+t.dataset.cancel,{method:'DELETE'});await loadBookings();}catch(err){alert('取消失敗: '+err.message);}
   }
   if(t.dataset.change){
-    const dt=prompt('変更先候補を入力（例: 2025-07-17T18:00）');
-    if(!dt)return;
-    try{await api('/api/bookings/'+t.dataset.change+'/change',{method:'POST',body:JSON.stringify({candidates:[dt+':00+09:00']})});alert('変更申請を受け付けました（変更先確定まで元予約は有効です）');await loadBookings();}catch(err){alert('変更失敗: '+err.message);}
+    // @why: フリーフォームのpromptは形式ミスが起きやすい。datetime-local input を使った票なら
+    //   端末の候補UI（カレンダー）が効き、ISO変換ミスがなくなる。
+    const inp=document.createElement('input');
+    inp.type='datetime-local'; inp.style.cssText='font-size:16px;padding:8px;width:100%';
+    const wrap=document.createElement('div');
+    wrap.style.cssText='position:fixed;inset:0;background:rgba(19,20,23,.82);display:flex;align-items:center;justify-content:center;z-index:60;padding:20px';
+    const box=document.createElement('div');
+    box.style.cssText='background:#f7f6f4;border:1px solid #c9c6c0;border-top:4px solid #131417;max-width:360px;width:100%;padding:24px';
+    const pre=r.datetime.slice(0,16);
+    box.innerHTML='<h3 style="margin:0 0 10px;font-size:16px;">変更先を指定</h3><p style="font-size:12px;color:#7c7f81;margin:0 0 12px;">無料取消締切: '+fmt(r.freeCancel&&r.freeCancel.deadline)+'</p>';
+    box.appendChild(inp); const btns=document.createElement('div');
+    btns.style.cssText='display:flex;gap:8px;margin-top:14px';
+    const ok=document.createElement('button'); ok.textContent='この日時で申請';
+    ok.style.cssText='flex:1;min-height:44px;background:#17181a;color:#fff;border:0;font-family:inherit;font-weight:600;cursor:pointer';
+    const ng=document.createElement('button'); ng.textContent='やめる';
+    ng.style.cssText='min-height:44px;border:1px solid #c9c6c0;background:transparent;font-family:inherit;cursor:pointer;padding:0 16px';
+    btns.append(ok,ng); box.appendChild(btns); wrap.appendChild(box); document.body.appendChild(wrap);
+    inp.value=pre; inp.focus();
+    const close=()=>wrap.remove();
+    ng.onclick=close;
+    ok.onclick=()=>{ if(!inp.value){toast('日時を選択してください');return;} close(); doChange(r.reservationId, inp.value); };
+    return;
+  }
+  function doChange(rid, localIso){
+    api('/api/bookings/'+encodeURIComponent(rid)+'/change',{method:'POST',body:JSON.stringify({candidates:[localIso+':00+09:00']})})
+      .then(()=>{alert('変更申請を受け付けました（変更先確定まで元予約は有効です）');loadBookings();})
+      .catch(err=>alert('変更失敗: '+err.message));
   }
 });
 $('#pendingList').addEventListener('click',async(e)=>{
@@ -232,10 +308,12 @@ $('#pendingList').addEventListener('click',async(e)=>{
   try{await api('/api/applications/'+e.target.dataset.withdraw+'/candidates/all',{method:'DELETE'});await loadBookings();}catch(err){alert('撤回失敗: '+err.message);}
 });
 
-$('#btnSubmit').addEventListener('click',async()=>{
+$('#btnSubmit').addEventListener('click',async(e)=>{
+  const btn=e.currentTarget; if(btn.disabled)return; btn.disabled=true;
   const cands=[...document.querySelectorAll('#candList input')].map(i=>i.value).filter(Boolean).map(v=>v+':00+09:00');
-  if(!cands.length){alert('候補日時を1件以上入力してください');return;}
-  try{const r=await api('/api/bookings',{method:'POST',body:JSON.stringify({minutes:Number(product),candidates:cands})});alert('申請を受け付けました（候補'+r.candidates+'件）');await loadBookings();}catch(err){alert('申請失敗: '+err.message);}
+  if(!cands.length){alert('候補日時を1件以上入力してください');btn.disabled=false;return;}
+  try{const r=await api('/api/bookings',{method:'POST',body:JSON.stringify({minutes:Number(product),candidates:cands})});alert('申請を受け付けました（候補'+r.candidates+'件）');document.querySelectorAll('#candList input').forEach(i=>i.value='');await Promise.all([loadBookings(),loadAll()]);}catch(err){alert('申請失敗: '+err.message);}
+  btn.disabled=false;
 });
 
 function renderInvoices(d){
@@ -263,13 +341,15 @@ $('#btnNotify').addEventListener('click',async()=>{
 });
 
 async function loadAll(){
+  if (!SID) { SID = loadSid(); }
+  if (!SID) { showStudentLogin(); $('#nextConfirmed').textContent='生徒ログインが必要です'; return; }
   try{
     const me=await api('/api/me');
     $('#nextConfirmed').textContent=me.nextConfirmed?('次のレッスン: '+fmt(me.nextConfirmed.datetime)+'（'+me.nextConfirmed.minutes+'分）'):'確定済みの予約はありません';
     if(me.restrictions&&me.restrictions.type!=='NONE'){
       const a=$('#unpaidAlert');a.classList.remove('hidden');a.textContent=me.restrictions.reason;
     }
-  }catch(e){$('#nextConfirmed').textContent='ログインが必要です';}
+  }catch(e){$('#nextConfirmed').textContent='生徒ログインが必要です'; if(!SID) showStudentLogin();}
   try{remainData=await api('/api/me/remaining');renderRemain();}catch(e){}
   try{await loadBookings();}catch(e){}
   try{renderInvoices(await api('/api/me/invoices'));}catch(e){}
