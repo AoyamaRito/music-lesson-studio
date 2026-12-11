@@ -1,0 +1,371 @@
+'use strict';
+// アプリケーションAPI層 — UI（先生/生徒）から使われる純粋なJSON API関数群。
+// - HTTP は書かない。コマンドは必ずイベントを生成して store へ追加（append-only 厳守）。
+// - 実行前の業務バリデーションを行い、違反は ApiError（拒否。イベントは生成しない）。
+// - 冪等: 呼び出し側が eventId / idempotencyKey を渡した場合、既存なら追加せず { idempotent: true } を返す。
+// - 締切ルール: 授業2日前 17:00（JST）超は無料取消不可 → 1回消化の RESERVATION_CANCELLED_FEE。
+// // @tags: SPEC
+
+const { EVENT_TYPES } = require('./events/schema');
+const { newEventId } = require('./events/store');
+const { projectBooking, chooseTicket, freeCancelDeadline, dailyPending } = require('./projections/booking');
+const { projectRemaining } = require('./projections/remaining');
+const { projectInvoicing, projectReceipts } = require('./projections/invoicing');
+
+// >>> BLOCK ApiError type=function
+/** 業務バリデーション拒否。UI には { ok:false, code, message } 相当で伝える */
+class ApiError extends Error {
+  constructor(code, message) { super(message); this.code = code; }
+}
+// <<< /BLOCK ApiError
+
+// >>> BLOCK helpers type=function
+const iso = (s) => typeof s === 'string' && !Number.isNaN(Date.parse(s));
+
+/** 必須文字列フィールド検査 */
+function reqStr(obj, key, what) {
+  const v = obj[key];
+  if (typeof v !== 'string' || !v) throw new ApiError('INVALID_INPUT', `${what}(${key}) は空でない文字列であること`);
+  return v;
+}
+
+/** 共通ビュー: 正本イベント列から各プロジェクションを組み立てる（読み取り専用） */
+function buildView(store) {
+  const events = store.allEvents();
+  return {
+    events,
+    booking: projectBooking(events),
+    remaining: projectRemaining(events),
+    invoicing: projectInvoicing(events),
+    receipts: projectReceipts(events),
+  };
+}
+
+/**
+ * コマンド共通: イベントを組み立てて store に追加する。
+ * - eventId / idempotencyKey が既存なら追加せず冪等成功を返す。
+ * @returns {{ ok: true, events: Array, idempotent?: boolean }}
+ */
+function commit(store, drafts) {
+  const list = Array.isArray(drafts) ? drafts : [drafts];
+  const known = new Set();
+  for (const e of store.allEvents()) {
+    known.add(e.eventId);
+    if (e.idempotencyKey) known.add(`key:${e.idempotencyKey}`);
+  }
+  const fresh = [];
+  for (const d of list) {
+    if (known.has(d.eventId) || (d.idempotencyKey && known.has(`key:${d.idempotencyKey}`))) {
+      return { ok: true, events: [], idempotent: true }; // 2回目の同一要求は無追加
+    }
+    fresh.push(d);
+  }
+  for (const d of fresh) store.append(d); // 検証失敗・重複は store が throw（append-only 厳守）
+  return { ok: true, events: fresh };
+}
+
+/** コマンドイベントの雛形（共通エンベロープ） */
+function draft(type, payload, { eventId, at, actor, reason, key }) {
+  return {
+    eventId: eventId || newEventId(),
+    type,
+    occurredAt: at,
+    actor,
+    reason,
+    payload,
+    ...(key ? { idempotencyKey: key } : {}),
+  };
+}
+// <<< /BLOCK helpers
+
+// ============================================================================
+// ① 生徒 API
+// ============================================================================
+
+// >>> BLOCK studentQueries type=function
+/** 残数照会: 生徒の商品別（60分/120分別）の予約可能枚数。正本は予約エンジン投影の回数券 */
+function getRemaining(store, studentId) {
+  if (typeof studentId !== 'string' || !studentId) throw new ApiError('INVALID_INPUT', 'studentId は必須');
+  const { booking } = buildView(store);
+  const out = {};
+  for (const t of booking.ticketList) {
+    if (t.studentId !== studentId) continue;
+    const m = (out[t.minutes] ||= { bookable: 0, reserved: 0, consumed: 0, expired: 0 });
+    if (t.state === 'available') m.bookable += 1;
+    else if (t.state === 'reserved') m.reserved += 1;
+    else if (t.state === 'consumed') m.consumed += 1;
+    else m.expired += 1; // lost / expired
+  }
+  return { ok: true, studentId, remaining: out };
+}
+
+/** 生徒の確定予約一覧（変更申請中フラグ付き） */
+function getMyReservations(store, studentId) {
+  const { booking } = buildView(store);
+  const list = Object.values(booking.reservations)
+    .filter((r) => r.studentId === studentId)
+    .map((r) => ({
+      reservationId: r.reservationId, minutes: r.minutes, datetime: r.datetime,
+      status: r.status, changeRequested: !!r.changeRequested,
+      freeCancelDeadline: freeCancelDeadline(r.datetime),
+    }))
+    .sort((a, b) => (a.datetime < b.datetime ? -1 : 1));
+  return { ok: true, reservations: list };
+}
+
+/** 生徒の請求一覧（自分宛のみ・入金状況付き）。PII は返さず studentId 参照のみ */
+function getMyInvoices(store, studentId) {
+  reqStr({ studentId }, 'studentId', '生徒ID');
+  const { invoicing } = buildView(store);
+  const invoices = Object.values(invoicing.byInvoice)
+    .filter((inv) => inv.studentId === studentId)
+    .map((inv) => ({
+      invoiceId: inv.invoiceId, month: inv.month, amount: inv.amount,
+      paidAmount: inv.paidAmount, status: inv.status,
+      rebillOf: inv.rebillOf || null, cancelled: !!inv.cancelled,
+    }))
+    .sort((a, b) => (a.month < b.month ? -1 : 1));
+  return { ok: true, invoices };
+}
+// <<< /BLOCK studentQueries
+
+// >>> BLOCK submitReservation type=function
+/**
+ * 予約申請（候補提出。残数に数えない・日時を確保しない）。
+ * @param p { studentId, submissionId, candidateDatetimes: string[], hopeCount: number }
+ */
+function submitReservation(store, p, { at, actor, eventId, idempotencyKey } = {}) {
+  reqStr(p, 'studentId', '生徒ID');
+  reqStr(p, 'submissionId', '申請ID');
+  if (!Array.isArray(p.candidateDatetimes) || p.candidateDatetimes.length === 0) {
+    throw new ApiError('NO_CANDIDATES', '希望候補が1件もありません');
+  }
+  for (const dt of p.candidateDatetimes) {
+    if (!iso(dt)) throw new ApiError('INVALID_INPUT', `候補日時が不正: ${dt}`);
+  }
+  if (!Number.isInteger(p.hopeCount) || p.hopeCount < 1 || p.hopeCount > p.candidateDatetimes.length) {
+    throw new ApiError('INVALID_INPUT', 'hopeCount は候補数以内の正整数であること');
+  }
+  return commit(store, draft(EVENT_TYPES.RESERVATION_SUBMITTED, {
+    studentId: p.studentId, submissionId: p.submissionId,
+    candidateDatetimes: [...new Set(p.candidateDatetimes)], hopeCount: p.hopeCount,
+  }, { at, actor: actor || p.studentId, reason: '予約申請', eventId, key: idempotencyKey || `submit:${p.submissionId}` }));
+}
+
+/** 未承認候補の撤回（消化なし） */
+function withdrawCandidate(store, p, { at, actor } = {}) {
+  reqStr(p, 'studentId', '生徒ID');
+  reqStr(p, 'submissionId', '申請ID');
+  reqStr(p, 'candidateId', '候補ID');
+  const { booking } = buildView(store);
+  const sub = booking.submissions[p.submissionId];
+  if (!sub || sub.studentId !== p.studentId) throw new ApiError('NOT_FOUND', '申請が存在しない');
+  const c = sub.candidates.find((x) => x.candidateId === p.candidateId);
+  if (!c || c.status !== 'pending') throw new ApiError('NOT_WITHDRAWABLE', '撤回できるのは未承認の候補のみ');
+  return commit(store, draft(EVENT_TYPES.RESERVATION_WITHDRAWN, {
+    studentId: p.studentId, submissionId: p.submissionId, candidateId: p.candidateId,
+  }, { at, actor: actor || p.studentId, reason: '候補撤回', key: `withdraw:${p.candidateId}` }));
+}
+
+/** 変更申請（元予約は CONFIRMED のまま有効保持） */
+function requestChange(store, p, { at, actor } = {}) {
+  reqStr(p, 'studentId', '生徒ID');
+  reqStr(p, 'reservationId', '予約ID');
+  reqStr(p, 'changeId', '変更ID');
+  if (!Array.isArray(p.candidateDatetimes) || p.candidateDatetimes.length === 0) {
+    throw new ApiError('NO_CANDIDATES', '変更先候補が1件もありません');
+  }
+  for (const dt of p.candidateDatetimes) if (!iso(dt)) throw new ApiError('INVALID_INPUT', `候補日時が不正: ${dt}`);
+  const { booking } = buildView(store);
+  const r = booking.reservations[p.reservationId];
+  if (!r || r.studentId !== p.studentId) throw new ApiError('NOT_FOUND', '予約が存在しない');
+  if (r.status !== 'CONFIRMED') throw new ApiError('NOT_CHANGEABLE', `確定済み予約のみ変更可（現在: ${r.status}）`);
+  return commit(store, draft(EVENT_TYPES.RESERVATION_CHANGE_REQUESTED, {
+    studentId: p.studentId, reservationId: p.reservationId, changeId: p.changeId,
+    candidateDatetimes: [...new Set(p.candidateDatetimes)],
+  }, { at, actor: actor || p.studentId, reason: '変更申請', key: `change:${p.changeId}` }));
+}
+
+/**
+ * 取消申請。締切（授業2日前17:00 JST）超の無料取消は不可 → 1回消化の取消（CANCELLED_FEE）。
+ * 学校都合（reason: 'SCHOOL'・先生側操作）は締切後も無料取消。
+ */
+function cancelReservation(store, p, { at, actor } = {}) {
+  reqStr(p, 'studentId', '生徒ID');
+  reqStr(p, 'reservationId', '予約ID');
+  if (!iso(at)) throw new ApiError('INVALID_INPUT', '実行時刻が不正');
+  const { booking } = buildView(store);
+  const r = booking.reservations[p.reservationId];
+  if (!r || r.studentId !== p.studentId) throw new ApiError('NOT_FOUND', '予約が存在しない');
+  if (r.status !== 'CONFIRMED') throw new ApiError('NOT_CANCELLABLE', `確定済み予約のみ取消可（現在: ${r.status}）`);
+  const school = p.reason === 'SCHOOL';
+  const afterDeadline = at > freeCancelDeadline(r.datetime);
+  if (afterDeadline && !school) {
+    // 締切17時超 → 無料取消不可。1回消化の取消イベント
+    return commit(store, draft(EVENT_TYPES.RESERVATION_CANCELLED_FEE, {
+      studentId: p.studentId, reservationId: p.reservationId,
+    }, { at, actor: actor || p.studentId, reason: '締切後取消（1回消化）', key: `cancel:${p.reservationId}` }));
+  }
+  return commit(store, draft(EVENT_TYPES.RESERVATION_CANCELLED, {
+    studentId: p.studentId, reservationId: p.reservationId,
+    cancelReason: school ? 'SCHOOL' : 'STUDENT',
+  }, { at, actor: actor || p.studentId, reason: '予約取消', key: `cancel:${p.reservationId}` }));
+}
+// <<< /BLOCK studentCommands
+
+// ============================================================================
+// ② 先生 API
+// ============================================================================
+
+// >>> BLOCK teacherCommands type=function
+/** 申請承認（一部可）。撤回済み候補は承認不可 */
+function approveSubmission(store, p, { at, actor } = {}) {
+  reqStr(p, 'submissionId', '申請ID');
+  if (!Array.isArray(p.approvedCandidateIds) || p.approvedCandidateIds.length === 0) {
+    throw new ApiError('NO_CANDIDATES', '承認候補が空');
+  }
+  const { booking } = buildView(store);
+  const sub = booking.submissions[p.submissionId];
+  if (!sub) throw new ApiError('NOT_FOUND', '申請が存在しない');
+  for (const cid of p.approvedCandidateIds) {
+    const c = sub.candidates.find((x) => x.candidateId === cid);
+    if (!c) throw new ApiError('NOT_FOUND', `候補が存在しない: ${cid}`);
+    if (c.status !== 'pending') throw new ApiError('NOT_APPROVABLE', `承認できるのは未承認候補のみ: ${cid}(${c.status})`);
+  }
+  const partial = p.approvedCandidateIds.length < sub.candidates.filter((c) => c.status === 'pending').length;
+  return commit(store, draft(EVENT_TYPES.RESERVATION_APPROVED, {
+    submissionId: p.submissionId, approvedCandidateIds: p.approvedCandidateIds, partiallyApproved: partial,
+  }, { at, actor: actor || 'teacher', reason: '申請承認', key: `approve:${p.submissionId}` }));
+}
+
+/**
+ * 確定予約（承認後の確定 / 講師 直接 / 変更先）。
+ * 業務検査: 枠の二重確保（先着1件）・消化可能な回数券の存在。
+ */
+function confirmReservation(store, p, { at, actor } = {}) {
+  reqStr(p, 'studentId', '生徒ID');
+  reqStr(p, 'reservationId', '予約ID');
+  if (!iso(p.datetime)) throw new ApiError('INVALID_INPUT', '授業日時が不正');
+  if (p.minutes !== 60 && p.minutes !== 120) throw new ApiError('INVALID_INPUT', 'minutes は 60 または 120');
+  const { booking } = buildView(store);
+  if (booking.reservations[p.reservationId]) throw new ApiError('DUPLICATE', 'reservationId 既使用（冪等拒否）');
+  if (p.slotKey && booking.slots[p.slotKey]) throw new ApiError('SLOT_CONFLICT', `枠競合: ${p.slotKey}`);
+  const t = chooseTicket(booking.ticketList, {
+    studentId: p.studentId, minutes: p.minutes,
+    lessonDate: p.datetime.slice(0, 10), explicitGrantId: p.grantId || null,
+  });
+  if (!t) throw new ApiError('NO_TICKET', '消化可能な回数券がない（残数不足・期限切れ）');
+  return commit(store, draft(EVENT_TYPES.RESERVATION_CONFIRMED, {
+    studentId: p.studentId, reservationId: p.reservationId, minutes: p.minutes,
+    datetime: p.datetime, ...(p.slotKey ? { slotKey: p.slotKey } : {}),
+    ...(p.grantId ? { grantId: p.grantId } : {}), ...(p.changeId ? { changeId: p.changeId } : {}),
+  }, { at, actor: actor || 'teacher', reason: '予約確定', key: `confirm:${p.reservationId}` }));
+}
+
+/**
+ * 変更確定（Q-09: 2イベント対）。
+ * 1本目: 元予約の RESERVATION_CANCELLED（cancelReason 'CHANGE'）
+ * 2本目: 新 RESERVATION_CONFIRMED（同一 changeId を共有）
+ * 対は原子的に追加する（片方だけにならない）。
+ */
+function confirmChange(store, p, { at, actor } = {}) {
+  reqStr(p, 'reservationId', '元予約ID');
+  reqStr(p, 'newReservationId', '変更先予約ID');
+  reqStr(p, 'changeId', '変更ID');
+  if (!iso(p.newDatetime)) throw new ApiError('INVALID_INPUT', '変更先日時が不正');
+  const { booking } = buildView(store);
+  const r = booking.reservations[p.reservationId];
+  if (!r) throw new ApiError('NOT_FOUND', '元予約が存在しない');
+  if (r.status !== 'CONFIRMED') throw new ApiError('NOT_CHANGEABLE', `確定済み予約のみ変更可（現在: ${r.status}）`);
+  if (p.newSlotKey && booking.slots[p.newSlotKey]) throw new ApiError('SLOT_CONFLICT', `枠競合: ${p.newSlotKey}`);
+  // 対1の解放で元予約の券が戻るため、元予約が券を持っていれば再利用可。持っていなければ新しい空き券が必要。
+  const reuse = !!r.ticketGrantId;
+  if (!reuse) {
+    const t = chooseTicket(booking.ticketList, {
+      studentId: r.studentId, minutes: r.minutes, lessonDate: p.newDatetime.slice(0, 10),
+    });
+    if (!t) throw new ApiError('NO_TICKET', '変更先で消化可能な回数券がない（元予約は有効保持・未確定表示）');
+  }
+  const common = { at, actor: actor || 'teacher' };
+  return commit(store, [
+    draft(EVENT_TYPES.RESERVATION_CANCELLED, {
+      studentId: r.studentId, reservationId: p.reservationId, cancelReason: 'CHANGE',
+    }, { ...common, reason: `変更確定(${p.changeId}) 対1: 元予約解放`, key: `cancel:${p.reservationId}` }),
+    draft(EVENT_TYPES.RESERVATION_CONFIRMED, {
+      studentId: r.studentId, reservationId: p.newReservationId, minutes: r.minutes,
+      datetime: p.newDatetime, changeId: p.changeId,
+      ...(p.newSlotKey ? { slotKey: p.newSlotKey } : {}),
+    }, { ...common, reason: `変更確定(${p.changeId}) 対2: 変更先確定`, key: `confirm:${p.newReservationId}` }),
+  ]);
+}
+
+/**
+ * 日次確認「すべて実施」。対象が1件も無ければ拒否（誤操作防止）。
+ * 欠席・無連絡・事前連絡分は対象外（手動処理。Q-13 仮採用）。
+ */
+function dailyExecuteAll(store, { at, actor } = {}) {
+  if (!iso(at)) throw new ApiError('INVALID_INPUT', '実行時刻が不正');
+  const { booking } = buildView(store);
+  const targets = dailyPending(booking, at).filter((r) => r.status === 'CONFIRMED');
+  const eligible = targets.filter((r) => !r.attendance);
+  if (eligible.length === 0) throw new ApiError('NO_TARGET', '「すべて実施」の対象が0件（終了時刻を過ぎた確定予約がない）');
+  return commit(store, draft(EVENT_TYPES.LESSON_EXECUTED, { mode: 'all' },
+    { at, actor: actor || 'teacher', reason: `日次一括実施（${eligible.length}件）`, key: `execute-all:${at.slice(0, 10)}` }));
+}
+
+/**
+ * 入金登録。検査: 請求存在・取消済みでない・過入金でない・providerTxId 二重登録。
+ * idempotencyKey は決済事業者トランザクションID（二度押し・Webhook 再送の冪等化）。
+ */
+function recordPayment(store, p, { at, actor } = {}) {
+  reqStr(p, 'invoiceId', '請求ID');
+  reqStr(p, 'providerTxId', '決済TxID');
+  if (!(typeof p.amount === 'number' && p.amount > 0)) throw new ApiError('INVALID_INPUT', 'amount は正の数');
+  // 冪等の早期判定（検証の前に既存要求なら無追加で成功）
+  for (const e of store.allEvents()) {
+    if ((p.eventId && e.eventId === p.eventId) || (e.type === EVENT_TYPES.PAYMENT && e.payload.providerTxId === p.providerTxId)) {
+      return { ok: true, events: [], idempotent: true };
+    }
+  }
+  const { invoicing } = buildView(store);
+  const inv = invoicing.byInvoice[p.invoiceId];
+  if (!inv) throw new ApiError('NOT_FOUND', '請求が存在しない');
+  if (inv.status === 'cancelled') throw new ApiError('INVOICE_CANCELLED', '取消済み請求への入金は不可（返金運用へ）');
+  if (inv.paidAmount + p.amount > inv.amount) throw new ApiError('OVERPAYMENT', `過入金（請求 ${inv.amount} / 済 ${inv.paidAmount} / 入力 ${p.amount}）`);
+  return commit(store, draft(EVENT_TYPES.PAYMENT, {
+    invoiceId: p.invoiceId, amount: p.amount, providerTxId: p.providerTxId,
+    ...(p.method ? { method: p.method } : {}),
+  }, { at, actor: actor || 'teacher', reason: '入金登録', eventId: p.eventId, key: p.providerTxId }));
+}
+
+/**
+ * 領収書発行データ。検査: 請求が全額入金済み・同請求の領収書未発行。
+ * 宛名は studentId 参照のみ（Q-22 マスタ分離）。
+ */
+function issueReceipt(store, p, { at, actor } = {}) {
+  reqStr(p, 'invoiceId', '請求ID');
+  reqStr(p, 'receiptId', '領収書ID');
+  const { invoicing, receipts } = buildView(store);
+  const inv = invoicing.byInvoice[p.invoiceId];
+  if (!inv) throw new ApiError('NOT_FOUND', '請求が存在しない');
+  if (inv.status !== 'paid') throw new ApiError('NOT_PAID', `全額入金済みの請求のみ発行可（現在: ${inv.status}）`);
+  if (Object.values(receipts.byReceiptId).some((r) => r.invoiceId === p.invoiceId && !r.cancelled)) {
+    throw new ApiError('DUPLICATE_RECEIPT', '同請求の領収書は既に発行済み');
+  }
+  return commit(store, draft(EVENT_TYPES.RECEIPT_ISSUED, {
+    receiptId: p.receiptId, invoiceId: p.invoiceId, studentId: inv.studentId, amount: inv.amount,
+  }, { at, actor: actor || 'teacher', reason: '領収書発行', key: `receipt:${p.receiptId}` }));
+}
+// <<< /BLOCK teacherCommands
+
+// >>> BLOCK footer type=footer
+module.exports = {
+  ApiError,
+  // 共通
+  buildView,
+  // 生徒
+  getRemaining, getMyReservations, getMyInvoices, submitReservation, withdrawCandidate, requestChange, cancelReservation,
+  // 先生
+  approveSubmission, confirmReservation, confirmChange, dailyExecuteAll, recordPayment, issueReceipt,
+};
+// <<< /BLOCK footer

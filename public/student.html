@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#1f2937">
+<title>Music Lesson Studio 生徒画面</title>
+<style>
+/* >>> BLOCK style type=css */
+:root{--ink:#1f2937;--sub:#6b7280;--line:#e5e7eb;--bg:#f7f7f8;--card:#fff;--accent:#2563eb;--ok:#059669;--warn:#b45309;--bad:#b91c1c;}
+*{box-sizing:border-box;}
+body{margin:0;font-family:system-ui,-apple-system,"Hiragino Sans",sans-serif;background:var(--bg);color:var(--ink);font-size:15px;line-height:1.5;}
+header.app{background:var(--ink);color:#fff;padding:12px 16px;}
+header.app h1{margin:0;font-size:16px;font-weight:600;}
+header.app .next{font-size:13px;margin-top:2px;opacity:.9;}
+nav.tabs{display:flex;background:var(--card);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5;}
+nav.tabs button{flex:1;min-height:48px;border:0;background:none;font-size:13px;color:var(--sub);border-bottom:3px solid transparent;padding:6px 2px;}
+nav.tabs button[aria-selected="true"]{color:var(--accent);border-bottom-color:var(--accent);font-weight:600;}
+main{padding:12px;max-width:640px;margin:0 auto;padding-bottom:32px;}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:12px;}
+.card h2{margin:0 0 8px;font-size:15px;}
+.remain-grid{display:flex;gap:8px;flex-wrap:wrap;}
+.remain{flex:1;min-width:90px;text-align:center;border:1px solid var(--line);border-radius:10px;padding:10px 6px;}
+.remain .num{font-size:26px;font-weight:700;}
+.remain .lbl{font-size:11px;color:var(--sub);}
+.remain.warn .num{color:var(--warn);}
+.prod-toggle{display:flex;gap:8px;margin-bottom:10px;}
+.prod-toggle button{flex:1;min-height:44px;border:1px solid var(--line);background:var(--bg);border-radius:10px;font-size:14px;}
+.prod-toggle button[aria-pressed="true"]{background:var(--accent);color:#fff;border-color:var(--accent);}
+.row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--line);}
+.row:last-child{border-bottom:0;}
+.row .t{font-size:14px;}
+.row .meta{font-size:12px;color:var(--sub);}
+.badge{display:inline-block;font-size:11px;border-radius:8px;padding:2px 8px;}
+.badge.ok{background:#d1fae5;color:#065f46;}
+.badge.no{background:#fee2e2;color:#991b1b;}
+.badge.pend{background:#fef3c7;color:#92400e;}
+button.act{min-height:44px;padding:8px 14px;border-radius:10px;border:1px solid var(--line);background:#fff;font-size:13px;color:var(--accent);}
+button.act.danger{color:var(--bad);}
+button.act.primary{background:var(--accent);color:#fff;border-color:var(--accent);}
+.note{font-size:12px;color:var(--sub);margin-top:6px;}
+.alert{border-radius:10px;padding:10px 12px;font-size:13px;margin-bottom:12px;}
+.alert.unpaid{background:#fef2f2;color:#991b1b;border:1px solid #fecaca;}
+.steps{counter-reset:st;list-style:none;margin:0;padding:0;}
+.steps li{counter-increment:st;display:flex;gap:10px;align-items:flex-start;padding:10px 0;border-bottom:1px solid var(--line);}
+.steps li:last-child{border-bottom:0;}
+.steps li::before{content:counter(st);flex:0 0 32px;height:32px;border-radius:50%;background:var(--ink);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:14px;}
+.cand-list{list-style:none;margin:8px 0 0;padding:0;}
+.cand-list li{display:flex;justify-content:space-between;align-items:center;padding:6px 0;}
+.cand-list input[type="datetime-local"]{min-height:44px;font-size:14px;border:1px solid var(--line);border-radius:8px;padding:6px;max-width:100%;}
+.hidden{display:none;}
+footer{font-size:11px;color:var(--sub);text-align:center;padding:8px;}
+/* <<< /BLOCK style */
+</style>
+</head>
+<body>
+<!-- >>> BLOCK app type=markup -->
+<header class="app">
+  <h1>Music Lesson Studio</h1>
+  <div class="next" id="nextConfirmed">読み込み中…</div>
+</header>
+<nav class="tabs" role="tablist">
+  <button role="tab" aria-selected="true" data-tab="home">残数・予約</button>
+  <button role="tab" aria-selected="false" data-tab="bookings">予約一覧</button>
+  <button role="tab" aria-selected="false" data-tab="invoices">請求・入金</button>
+  <button role="tab" aria-selected="false" data-tab="notify">通知設定</button>
+</nav>
+<main>
+  <div id="unpaidAlert" class="alert unpaid hidden"></div>
+
+  <!-- ① 残数3区分 -->
+  <section id="tab-home" role="tabpanel">
+    <div class="card">
+      <h2>残数（3区分・両画面一致）</h2>
+      <div class="prod-toggle">
+        <button id="p60" aria-pressed="true">60分</button>
+        <button id="p120" aria-pressed="false">120分</button>
+      </div>
+      <div class="remain-grid">
+        <div class="remain"><div class="num" id="rBookable">-</div><div class="lbl">これから予約できる</div></div>
+        <div class="remain"><div class="num" id="rReserved">-</div><div class="lbl">予約済み</div></div>
+        <div class="remain"><div class="num" id="rTotal">-</div><div class="lbl">未消化の合計</div></div>
+      </div>
+      <p class="note">候補提出 <span id="rCand">-</span> 件／希望回数 <span id="rDesired">-</span> 回（候補は残数に数えません）。未払い分は3区分に含まれません。</p>
+    </div>
+
+    <div class="card">
+      <h2>予約申請（候補提出）</h2>
+      <ul class="cand-list" id="candList">
+        <li><input type="datetime-local" aria-label="候補日時1"></li>
+        <li><input type="datetime-local" aria-label="候補日時2"></li>
+        <li><input type="datetime-local" aria-label="候補日時3"></li>
+      </ul>
+      <div class="row">
+        <span class="meta">締切：授業2日前 17:00（日本時間）／候補は1〜10件</span>
+        <button class="act primary" id="btnSubmit">申請する</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ② 確定枠・申請中 -->
+  <section id="tab-bookings" role="tabpanel" class="hidden">
+    <div class="card">
+      <h2>確定済みの予約</h2>
+      <div id="confirmedList"></div>
+    </div>
+    <div class="card">
+      <h2>申請中（候補）</h2>
+      <div id="pendingList"></div>
+    </div>
+  </section>
+
+  <!-- ③ マイ請求・入金履歴 -->
+  <section id="tab-invoices" role="tabpanel" class="hidden">
+    <div class="card"><h2>請求</h2><div id="invoiceList"></div></div>
+    <div class="card"><h2>入金履歴</h2><div id="paymentList"></div></div>
+  </section>
+
+  <!-- ④ PWA通知 5手順案内（iOS） -->
+  <section id="tab-notify" role="tabpanel" class="hidden">
+    <div class="card">
+      <h2>スマホ通知を受け取る（iPhone・5手順）</h2>
+      <p class="note">iPhone では「ホーム画面に追加したアプリ」からしか通知を受け取れません（Safari のタブでは不可）。次の順に進めてください。</p>
+      <ol class="steps">
+        <li>Safari でこのページを開く（他のブラウザでは不可）</li>
+        <li>下部の「共有」ボタンをタップ</li>
+        <li>「ホーム画面に追加」をタップして追加</li>
+        <li>ホーム画面のアイコンから開き直す</li>
+        <li>下の「通知を許可する」をタップして許可</li>
+      </ol>
+      <div class="row">
+        <span class="meta" id="notifyState">未設定</span>
+        <button class="act primary" id="btnNotify">通知を許可する</button>
+      </div>
+      <p class="note">Android の方はこの画面からそのまま許可できます。</p>
+    </div>
+  </section>
+
+  <footer>仕様: 仕様書ドラフト §3.1〜§3.2・§3.4（残数3区分・締切は日本時間の暦日）</footer>
+</main>
+<!-- <<< /BLOCK app -->
+<script>
+/* >>> BLOCK script type=script */
+'use strict';
+const $=(s)=>document.querySelector(s);
+let product='60';
+let remainData=null,bookingData=null;
+
+async function api(path,opt){
+  const r=await fetch(path,Object.assign({headers:{'Content-Type':'application/json'},credentials:'same-origin'},opt||{}));
+  if(!r.ok){let e={};try{e=await r.json();}catch(_){}throw new Error(e.error||('HTTP '+r.status));}
+  return r.json();
+}
+
+function show(tab){
+  document.querySelectorAll('nav.tabs button').forEach(b=>b.setAttribute('aria-selected',String(b.dataset.tab===tab)));
+  ['home','bookings','invoices','notify'].forEach(t=>$('#tab-'+t).classList.toggle('hidden',t!==tab));
+}
+document.querySelectorAll('nav.tabs button').forEach(b=>b.addEventListener('click',()=>show(b.dataset.tab)));
+
+function renderRemain(){
+  if(!remainData)return;
+  const p=remainData.products[product]||{bookable:0,reserved:0,remainingTotal:0,candidates:0,desiredCount:0};
+  $('#rBookable').textContent=p.bookable;
+  $('#rReserved').textContent=p.reserved;
+  $('#rTotal').textContent=p.remainingTotal;
+  $('#rCand').textContent=p.candidates;
+  $('#rDesired').textContent=p.desiredCount;
+}
+$('#p60').addEventListener('click',()=>{product='60';$('#p60').setAttribute('aria-pressed','true');$('#p120').setAttribute('aria-pressed','false');renderRemain();});
+$('#p120').addEventListener('click',()=>{product='120';$('#p120').setAttribute('aria-pressed','false');$('#p60').setAttribute('aria-pressed','true');renderRemain();});
+
+function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
+function fmt(iso){try{return new Date(iso).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});}catch(_){return iso;}}
+
+function renderConfirmed(){
+  const el=$('#confirmedList');
+  const list=(bookingData&&bookingData.confirmed)||[];
+  if(!list.length){el.innerHTML='<p class="note">確定済みの予約はありません。</p>';return;}
+  el.innerHTML=list.map(r=>`
+    <div class="row">
+      <div><div class="t">${fmt(r.datetime)}（${r.minutes}分）</div>
+        <div class="meta">無料取消：${r.freeCancel&&r.freeCancel.canFreeCancel?'可':'不可'}（締切 ${r.freeCancel?fmt(r.freeCancel.deadline):'-'}）</div></div>
+      <div>
+        <button class="act" data-change="${r.reservationId}">変更</button>
+        <button class="act danger" data-cancel="${r.reservationId}">取消</button>
+      </div>
+    </div>`).join('');
+}
+function renderPending(){
+  const el=$('#pendingList');
+  const list=(bookingData&&bookingData.pending)||[];
+  if(!list.length){el.innerHTML='<p class="note">申請中の候補はありません。</p>';return;}
+  el.innerHTML=list.map(a=>`
+    <div class="row">
+      <div><div class="t">${a.minutes}分・候補${a.candidates.length}件</div><div class="meta">状態：申請中</div></div>
+      ${a.canWithdraw?`<button class="act danger" data-withdraw="${a.applicationId}">全候補撤回</button>`:''}
+    </div>`).join('');
+}
+$('#confirmedList').addEventListener('click',async(e)=>{
+  const t=e.target;
+  if(t.dataset.cancel){
+    const r=((bookingData||{}).confirmed||[]).find(x=>x.reservationId===t.dataset.cancel);
+    if(r&&r.freeCancel&&!r.freeCancel.canFreeCancel){
+      if(!confirm('無料取消期限（'+fmt(r.freeCancel.deadline)+'）を過ぎています。取消しますか？'))return;
+    }else if(!confirm('この予約を取消しますか？（無料）'))return;
+    try{await api('/api/bookings/'+t.dataset.cancel,{method:'DELETE'});await loadBookings();}catch(err){alert('取消失敗: '+err.message);}
+  }
+  if(t.dataset.change){
+    const dt=prompt('変更先候補を入力（例: 2025-07-17T18:00）');
+    if(!dt)return;
+    try{await api('/api/bookings/'+t.dataset.change+'/change',{method:'POST',body:JSON.stringify({candidates:[dt+':00+09:00']})});alert('変更申請を受け付けました（変更先確定まで元予約は有効です）');await loadBookings();}catch(err){alert('変更失敗: '+err.message);}
+  }
+});
+$('#pendingList').addEventListener('click',async(e)=>{
+  if(!e.target.dataset.withdraw)return;
+  if(!confirm('この申請の候補をすべて撤回しますか？（消化されません）'))return;
+  try{await api('/api/applications/'+e.target.dataset.withdraw+'/candidates/all',{method:'DELETE'});await loadBookings();}catch(err){alert('撤回失敗: '+err.message);}
+});
+
+$('#btnSubmit').addEventListener('click',async()=>{
+  const cands=[...document.querySelectorAll('#candList input')].map(i=>i.value).filter(Boolean).map(v=>v+':00+09:00');
+  if(!cands.length){alert('候補日時を1件以上入力してください');return;}
+  try{const r=await api('/api/bookings',{method:'POST',body:JSON.stringify({minutes:Number(product),candidates:cands})});alert('申請を受け付けました（候補'+r.candidates+'件）');await loadBookings();}catch(err){alert('申請失敗: '+err.message);}
+});
+
+function renderInvoices(d){
+  $('#invoiceList').innerHTML=(d.invoices||[]).map(v=>`
+    <div class="row"><div><div class="t">${esc(v.targetMonth)}月分</div><div class="meta">${v.items.map(i=>esc(i.description)+' ¥'+i.amount).join(' / ')}</div></div>
+    <span class="badge ${v.payment.status==='PAID'?'ok':'no'}">${v.payment.status==='PAID'?'入金済':'未入金'}</span></div>`).join('')||'<p class="note">請求はありません。</p>';
+  $('#paymentList').innerHTML=(d.payments||[]).map(p=>`
+    <div class="row"><div class="t">${esc(p.paidOn)}</div><span class="meta">¥${p.amount}・${esc(p.method)}</span></div>`).join('')||'<p class="note">入金履歴はありません。</p>';
+}
+
+/* PWA通知（iOS: タップ起点のみ許可リクエスト可） */
+$('#btnNotify').addEventListener('click',async()=>{
+  if(!('Notification' in window)){$('#notifyState').textContent='この環境では通知を使えません';return;}
+  let perm=await Notification.requestPermission();
+  if(perm==='granted'){
+    $('#notifyState').textContent='通知：許可済み';
+    if('serviceWorker' in navigator){
+      try{
+        const reg=await navigator.serviceWorker.ready;
+        const sub=await reg.pushManager.subscribe({userVisibleOnly:true});
+        await api('/api/me/push-subscribe',{method:'POST',body:JSON.stringify({subscription:sub.toJSON()})});
+      }catch(e){/* 購読登録の失敗は通知許可の成否に影響させない */}
+    }
+  }else{$('#notifyState').textContent='通知：未許可（5手順を確認してください）';}
+});
+
+async function loadAll(){
+  try{
+    const me=await api('/api/me');
+    $('#nextConfirmed').textContent=me.nextConfirmed?('次のレッスン: '+fmt(me.nextConfirmed.datetime)+'（'+me.nextConfirmed.minutes+'分）'):'確定済みの予約はありません';
+    if(me.restrictions&&me.restrictions.type!=='NONE'){
+      const a=$('#unpaidAlert');a.classList.remove('hidden');a.textContent=me.restrictions.reason;
+    }
+  }catch(e){$('#nextConfirmed').textContent='ログインが必要です';}
+  try{remainData=await api('/api/me/remaining');renderRemain();}catch(e){}
+  try{await loadBookings();}catch(e){}
+  try{renderInvoices(await api('/api/me/invoices'));}catch(e){}
+}
+async function loadBookings(){bookingData=await api('/api/me/bookings');renderConfirmed();renderPending();}
+loadAll();
+/* <<< /BLOCK script */
+</script>
+</body>
+</html>

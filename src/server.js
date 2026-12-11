@@ -1,0 +1,409 @@
+'use strict';
+// 先生（講師）画面サーバ — Node http のみ（依存追加なし）。
+// - 静的 HTML（public/teacher.html）を1枚配信し、データは /api/teacher/* で JSON 提供。
+// - 正本は append-only イベントストア（src/events/store.js）。画面は投影（projections）のみ参照。
+// - PII 規約（マスタ分離 方式A）: 氏名・電話等は data/master.json（マスタ側）のみに置き、
+//   イベントには studentId 参照のみを刻む。画面表示はマスタを結合して行う（イベントに刻まない）。
+// - 仮採用: Q-09（変更=取消+確定の2イベント対）/ Q-12（未確認の自動実施なし・手動一括）
+
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const { EventStore, newEventId } = require('./events/store');
+const { EVENT_TYPES, validateEvent } = require('./events/schema');
+const { rebuildAll } = require('./projections/rebuild');
+const { dailyPending, jstDate } = require('./projections/booking');
+
+const PUBLIC_DIR = path.join(__dirname, '..', 'public');
+// テストから MusicStudio_DATA を差し替えられるよう、パスは都度解決する（モジュール読み込み時に固定しない）
+function dataDir() { return process.env.MusicStudio_DATA || path.join(__dirname, '..', 'data'); }
+function eventsFile() { return path.join(dataDir(), 'events.jsonl'); }
+function masterFile() { return path.join(dataDir(), 'master.json'); } // PII はここだけ（イベントに刻まない）
+
+// ---------- シード（初回のみ。デモデータで画面を成立させる） ----------
+
+// >>> BLOCK seed type=function
+function jstIso(d) {
+  return new Date(d.getTime() + 9 * 3600 * 1000).toISOString().slice(0, 10);
+}
+function addDaysIso(n) {
+  return jstIso(new Date(Date.now() + n * 24 * 3600 * 1000));
+}
+
+function seedIfEmpty() {
+  fs.mkdirSync(dataDir(), { recursive: true });
+  if (!fs.existsSync(masterFile())) {
+    // PII はマスタ側のみ。イベントには絶対に書かない。
+    fs.writeFileSync(masterFile(), JSON.stringify({
+      students: [
+        { studentId: 'S1', name: 'サンプル 花子', phone: '090-xxxx-0001', plan: '60分x月3回', guardian: null },
+        { studentId: 'S2', name: 'サンプル 太郎', phone: '090-xxxx-0002', plan: '60分x月4回', guardian: 'サンプル（保護者）' },
+      ],
+    }, null, 2));
+  }
+  if (fs.existsSync(eventsFile())) return;
+  const now = new Date();
+  const todayIso = jstIso(now);
+  const yesterday = new Date(now.getTime() - 24 * 3600 * 1000);
+  const mk = (type, payload, at, actor, reason) => ({
+    eventId: newEventId(), type, occurredAt: at, actor, reason, payload,
+  });
+  const events = [
+    mk(EVENT_TYPES.ENROLL, { studentId: 'S1', feeBasisId: 'FB-2024-04' }, '2026-11-01T10:00:00+09:00', 'teacher', '入会'),
+    mk(EVENT_TYPES.GRANT, { studentId: 'S1', minutes: 60, grantId: 'G-S1-1', feeBasisId: 'FB-2024-04', expiresAt: '2027-12-31' }, '2026-11-01T10:01:00+09:00', 'system', '入金確認後の付与'),
+    mk(EVENT_TYPES.GRANT, { studentId: 'S1', minutes: 60, grantId: 'G-S1-2', feeBasisId: 'FB-2024-04', expiresAt: '2027-12-31' }, '2026-11-01T10:02:00+09:00', 'system', '入金確認後の付与'),
+    mk(EVENT_TYPES.RESERVATION_CONFIRMED, { studentId: 'S1', reservationId: 'R-S1-yest', minutes: 60, datetime: `${jstIso(yesterday)}T17:00:00+09:00`, slotKey: `${jstIso(yesterday)}T17:00` }, `${jstIso(yesterday)}T09:00:00+09:00`, 'teacher', '固定枠確定'),
+    // ※「終了済み未確認」は LESSON_EXECUTED_UNCONFIRMED を刻まず、
+    //   CONFIRMED のまま終了時刻を過ぎた状態（dailyPending が検出）で表現する。
+    mk(EVENT_TYPES.RESERVATION_CONFIRMED, { studentId: 'S1', reservationId: 'R-S1-today', minutes: 60, datetime: `${todayIso}T17:00:00+09:00`, slotKey: `${todayIso}T17:00` }, `${todayIso}T09:00:00+09:00`, 'teacher', '固定枠確定'),
+    mk(EVENT_TYPES.RESERVATION_SUBMITTED, { studentId: 'S2', submissionId: 'SUB-S2-1', candidateDatetimes: [`${addDaysIso(2)}T18:00:00+09:00`, `${addDaysIso(3)}T18:00:00+09:00`], hopeCount: 2 }, `${todayIso}T08:00:00+09:00`, 'student:S2', '候補提出'),
+    mk(EVENT_TYPES.ENROLL, { studentId: 'S2', feeBasisId: 'FB-2025-01' }, '2026-11-02T10:00:00+09:00', 'teacher', '入会'),
+    mk(EVENT_TYPES.GRANT, { studentId: 'S2', minutes: 60, grantId: 'G-S2-1', feeBasisId: 'FB-2025-01', expiresAt: '2027-12-31' }, '2026-11-02T10:01:00+09:00', 'system', '入金確認後の付与'),
+    mk(EVENT_TYPES.INVOICE, { studentId: 'S2', invoiceId: 'INV-S2-12', month: '2026-12', amount: 16000 }, '2026-11-25T09:00:00+09:00', 'system', '翌月分請求'),
+  ];
+  fs.writeFileSync(eventsFile(), events.map((e) => JSON.stringify(e)).join('\n') + '\n');
+}
+// <<< /BLOCK seed
+
+// ---------- 共通 ----------
+
+// >>> BLOCK helpers type=function
+function makeEvent(type, payload, actor, reason) {
+  const ev = {
+    eventId: newEventId(), type,
+    occurredAt: new Date().toISOString(),
+    actor: actor || 'teacher', reason: reason || '先生画面からの操作',
+    payload,
+  };
+  validateEvent(ev);
+  return ev;
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let b = '';
+    req.on('data', (c) => { b += c; if (b.length > 1e6) req.destroy(); });
+    req.on('end', () => {
+      try { resolve(b ? JSON.parse(b) : {}); } catch (e) { reject(e); }
+    });
+    req.on('error', reject);
+  });
+}
+
+function sendJson(res, code, obj) {
+  res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' });
+  res.end(JSON.stringify(obj));
+}
+
+function loadMaster() {
+  try { return JSON.parse(fs.readFileSync(masterFile(), 'utf8')); } catch { return { students: [] }; }
+}
+
+function snapshot() {
+  const store = new EventStore(eventsFile());
+  const state = rebuildAll(store.allEvents());
+  return { store, state };
+}
+// <<< /BLOCK helpers
+
+// ---------- API ----------
+
+// >>> BLOCK apiGetState type=function
+/** GET /api/teacher/state — 5画面分のデータを1枚で返す（全て投影由来） */
+function apiGetState() {
+  const { state } = snapshot();
+  const master = loadMaster();
+  const nameOf = (id) => (master.students.find((s) => s.studentId === id) || {}).name || `生徒#${id}`;
+
+  const nowIso = new Date().toISOString();
+  const today = jstDate(nowIso);
+  const allConfirmed = Object.values(state.booking.reservations).filter((r) => r.status === 'CONFIRMED');
+  const todayLessons = allConfirmed
+    .filter((r) => jstDate(r.datetime) === today)
+    .sort((a, b) => a.datetime < b.datetime ? -1 : 1)
+    .map((r) => ({ ...r, studentName: nameOf(r.studentId) }));
+  const unconfirmed = dailyPending(state.booking, nowIso)
+    .map((r) => ({ reservationId: r.reservationId, studentId: r.studentId, studentName: nameOf(r.studentId), datetime: r.datetime }));
+
+  const pendingApprovals = Object.entries(state.booking.submissions).flatMap(([submissionId, sub]) => {
+    const pend = sub.candidates.filter((c) => c.status === 'pending');
+    if (!pend.length) return [];
+    return [{ submissionId, studentId: sub.studentId, studentName: nameOf(sub.studentId), hopeCount: sub.hopeCount, candidates: pend }];
+  });
+
+  const remaining = Object.entries(state.remaining.byStudent).map(([studentId, m]) => {
+    const unpaid = state.unpaid.byStudent[studentId] || { unpaid: [], stopped: false };
+    const contract = state.contractPrice.byStudent[studentId] || { feeBasisId: null, status: '-' };
+    return {
+      studentId, studentName: nameOf(studentId),
+      byProduct: Object.fromEntries(Object.entries(m).map(([minutes, v]) => [`${minutes}分`, {
+        bookable: v.bookable.length, reserved: v.reserved.length, consumed: v.consumed, expired: v.expired,
+        nextExpiry: [...v.bookable, ...v.reserved].map((g) => g.expiresAt).filter(Boolean).sort()[0] || null,
+      }])),
+      unpaid: unpaid.unpaid, stopped: unpaid.stopped,
+      contractStatus: contract.status, feeBasisId: contract.feeBasisId,
+    };
+  });
+
+  const invoices = Object.values(state.invoicing.byInvoice).map((inv) => ({
+    ...inv, studentName: nameOf(inv.studentId),
+    receipts: inv.receiptIds.map((rid) => state.receipts.byReceipt[rid]).filter(Boolean),
+  }));
+
+  return {
+    today, students: master.students.map((s) => ({ ...s })),
+    dashboard: { todayLessons, unconfirmed, notifyTomorrowCount: unconfirmed.length },
+    pendingApprovals, remaining, invoices,
+  };
+}
+// <<< /BLOCK apiGetState
+
+// >>> BLOCK apiPosts type=function
+/** POST /api/teacher/confirm-all — 終了済み未確認を一括実施（Q-12: 手動・1回で押す） */
+function apiConfirmAll() {
+  const { store, state } = snapshot();
+  const targets = dailyPending(state.booking, new Date().toISOString());
+  for (const r of targets) {
+    store.append(makeEvent(EVENT_TYPES.LESSON_EXECUTED, { mode: 'batch', reservationId: r.reservationId }, 'teacher', '日次確認: 終了済み未確認の一括実施'));
+  }
+  return { executed: targets.length, reservationIds: targets.map((r) => r.reservationId) };
+}
+
+/** POST /api/teacher/approve {submissionId, candidateIds[], minutes} */
+function apiApprove(body) {
+  const { store, state } = snapshot();
+  const sub = state.booking.submissions[body.submissionId];
+  if (!sub) return { error: 'submission not found' };
+  const pendAll = sub.candidates.filter((c) => c.status === 'pending');
+  const ids = (body.candidateIds || []).filter((cid) => pendAll.some((c) => c.candidateId === cid));
+  if (!ids.length) return { error: 'no approvable candidates' };
+  store.append(makeEvent(EVENT_TYPES.RESERVATION_APPROVED, {
+    submissionId: body.submissionId, approvedCandidateIds: ids,
+    partiallyApproved: ids.length < pendAll.length,
+  }, 'teacher', '候補の一括承認'));
+  const minutes = Number(body.minutes) || 60;
+  const confirmed = [];
+  for (const cid of ids) {
+    const c = sub.candidates.find((x) => x.candidateId === cid);
+    const rid = `${body.submissionId}-${cid}`;
+    store.append(makeEvent(EVENT_TYPES.RESERVATION_CONFIRMED, {
+      studentId: sub.studentId, reservationId: rid, minutes,
+      datetime: c.datetime, slotKey: c.datetime.slice(0, 16),
+    }, 'teacher', '承認による確定'));
+    confirmed.push(rid);
+  }
+  return { approved: ids, confirmed };
+}
+
+/** POST /api/teacher/reject {submissionId, candidateIds[], reason} — 承認不可（撤回扱い・消化なし） */
+function apiReject(body) {
+  const { store, state } = snapshot();
+  const sub = state.booking.submissions[body.submissionId];
+  if (!sub) return { error: 'submission not found' };
+  const rejected = [];
+  for (const cid of body.candidateIds || []) {
+    const c = sub.candidates.find((x) => x.candidateId === cid);
+    if (!c || c.status !== 'pending') continue;
+    store.append(makeEvent(EVENT_TYPES.RESERVATION_WITHDRAWN, {
+      submissionId: body.submissionId, candidateId: cid, studentId: sub.studentId,
+    }, 'teacher', body.reason || '承認不可のため卻下（消化なし）'));
+    rejected.push(cid);
+  }
+  return { rejected };
+}
+
+/** POST /api/teacher/change {reservationId, newDatetime} — Q-09: 取消+新確定の2イベント対 */
+function apiChange(body) {
+  const { store, state } = snapshot();
+  const r = state.booking.reservations[body.reservationId];
+  if (!r || r.status !== 'CONFIRMED') return { error: 'reservation not confirmed' };
+  const changeId = `${body.reservationId}-chg${newEventId().slice(-4)}`;
+  const newRid = `${body.reservationId}-new`;
+  store.append(makeEvent(EVENT_TYPES.RESERVATION_CANCELLED, {
+    studentId: r.studentId, reservationId: r.reservationId, cancelReason: 'change', changeId,
+  }, 'teacher', '変更先確定に伴う元枠解放（一体処理・2イベント対）'));
+  store.append(makeEvent(EVENT_TYPES.RESERVATION_CONFIRMED, {
+    studentId: r.studentId, reservationId: newRid, minutes: r.minutes,
+    datetime: body.newDatetime, slotKey: body.newDatetime.slice(0, 16), changeId,
+  }, 'teacher', '変更先の確定（同一 changeId）'));
+  return { changeId, oldReservationId: r.reservationId, newReservationId: newRid };
+}
+
+/** POST /api/teacher/invoice {studentId, month, amount} */
+function apiInvoice(body) {
+  const { store } = snapshot();
+  const invoiceId = body.invoiceId || `INV-${newEventId().slice(-8)}`;
+  store.append(makeEvent(EVENT_TYPES.INVOICE, {
+    studentId: body.studentId, invoiceId, month: body.month, amount: Number(body.amount),
+  }, 'teacher', '請求の作成（前払い・翌月分）'));
+  return { invoiceId };
+}
+
+/** POST /api/teacher/payment {invoiceId, amount, providerTxId?, method?} */
+function apiPayment(body) {
+  const { store, state } = snapshot();
+  const inv = state.invoicing.byInvoice[body.invoiceId];
+  if (!inv) return { error: 'invoice not found' };
+  const providerTxId = body.providerTxId || `TX-${newEventId().slice(-10)}`;
+  store.append({ ...makeEvent(EVENT_TYPES.PAYMENT, {
+    invoiceId: body.invoiceId, amount: Number(body.amount), providerTxId,
+    ...(body.method ? { method: body.method } : {}),
+  }, 'teacher', '入金の登録（決済事業者トランザクションIDで冪等）'), idempotencyKey: `pay:${providerTxId}` });
+  return { invoiceId: body.invoiceId, providerTxId };
+}
+
+/** POST /api/teacher/receipt {invoiceId} — 領収書データ発行（宛名はマスタ参照のみ・PII は刻まない） */
+function apiReceipt(body) {
+  const { store, state } = snapshot();
+  const inv = state.invoicing.byInvoice[body.invoiceId];
+  if (!inv) return { error: 'invoice not found' };
+  const receiptId = `RC-${newEventId().slice(-8)}`;
+  store.append(makeEvent(EVENT_TYPES.RECEIPT_ISSUED, {
+    receiptId, invoiceId: inv.invoiceId, studentId: inv.studentId, amount: inv.amount,
+  }, 'teacher', '領収書データ発行（宛名は studentId 参照のみ）'));
+  return { receiptId, invoiceId: inv.invoiceId };
+}
+// <<< /BLOCK apiPosts
+
+// ---------- ルーティング / サーバ ----------
+
+// >>> BLOCK routes type=function
+// 生徒 API（api-docs.md 契約）。// Q-xx: 認証は今回スコープ外のため、studentId を
+// ヘッダ x-student-id / クエリ ?studentId= / ボディ .studentId のいずれかで受け取る仮実装。
+const api = require('./api');
+
+function studentIdOf(req, url, body) {
+  return req.headers['x-student-id'] || url.searchParams.get('studentId') || (body && body.studentId) || null;
+}
+
+async function handle(req, res) {
+  const url = new URL(req.url, 'http://localhost');
+  const p = url.pathname;
+  try {
+    if (req.method === 'GET' && (p === '/' || p === '/teacher')) {
+      const html = fs.readFileSync(path.join(PUBLIC_DIR, 'teacher.html'));
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      return res.end(html);
+    }
+    if (req.method === 'GET' && p === '/student') { // 生徒画面（teacher と同様の静的配信）
+      const html = fs.readFileSync(path.join(PUBLIC_DIR, 'student.html'));
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      return res.end(html);
+    }
+    if (req.method === 'GET' && p === '/api/teacher/state') return sendJson(res, 200, apiGetState());
+    if (req.method === 'POST' && p === '/api/teacher/confirm-all') return sendJson(res, 200, apiConfirmAll());
+    if (p.startsWith('/api/me/') || p === '/api/bookings' || p.startsWith('/api/bookings/') || p.startsWith('/api/applications/')) {
+      return handleStudentApi(req, res, url, p);
+    }
+    if (req.method === 'POST') {
+      const body = await readBody(req);
+      const map = {
+        '/api/teacher/approve': apiApprove,
+        '/api/teacher/reject': apiReject,
+        '/api/teacher/change': apiChange,
+        '/api/teacher/invoice': apiInvoice,
+        '/api/teacher/payment': apiPayment,
+        '/api/teacher/receipt': apiReceipt,
+      };
+      const fn = map[p];
+      if (fn) {
+        const out = fn(body);
+        return sendJson(res, out.error ? 400 : 200, out);
+      }
+    }
+    sendJson(res, 404, { error: 'not found' });
+  } catch (e) {
+    if (e instanceof api.ApiError) return sendJson(res, 400, { error: e.code });
+    sendJson(res, 500, { error: String(e && e.message || e) });
+  }
+}
+
+/** 生徒用 API ルーティング（api-docs.md §1-§10 のうちスコープ分） */
+async function handleStudentApi(req, res, url, p) {
+  const body = (req.method === 'POST' || req.method === 'DELETE') ? await readBody(req) : {};
+  const sid = studentIdOf(req, url, body);
+  if (!sid) return sendJson(res, 401, { error: 'UNAUTHENTICATED' }); // Q-xx: 本実装はセッション認証
+  const { store } = snapshot();
+  const at = new Date().toISOString();
+
+  if (req.method === 'GET' && p === '/api/me') {
+    const master = loadMaster();
+    const s = master.students.find((x) => x.studentId === sid);
+    if (!s) return sendJson(res, 404, { error: 'NOT_FOUND' });
+    const { state } = snapshot();
+    const next = Object.values(state.booking.reservations)
+      .filter((r) => r.studentId === sid && r.status === 'CONFIRMED' && r.datetime >= at)
+      .sort((a, b) => (a.datetime < b.datetime ? -1 : 1))[0] || null;
+    return sendJson(res, 200, {
+      studentId: sid, displayName: s.name || null,
+      minutesPlan: [...new Set(Object.keys(api.getRemaining(store, sid).remaining))].map(Number),
+      nextConfirmed: next ? { reservationId: next.reservationId, datetime: next.datetime, minutes: next.minutes } : null,
+    });
+  }
+  if (req.method === 'GET' && p === '/api/me/remaining') return sendJson(res, 200, api.getRemaining(store, sid));
+  if (req.method === 'GET' && p === '/api/me/invoices') return sendJson(res, 200, api.getMyInvoices(store, sid));
+  if (req.method === 'GET' && (p === '/api/me/bookings' || p === '/api/bookings')) {
+    const mine = api.getMyReservations(store, sid);
+    const { state } = snapshot();
+    const pending = Object.entries(state.booking.submissions)
+      .filter(([, sub]) => sub.studentId === sid)
+      .map(([applicationId, sub]) => ({
+        applicationId, status: 'SUBMITTED', hopeCount: sub.hopeCount,
+        candidates: sub.candidates.filter((c) => c.status === 'pending').map((c) => ({ candidateId: c.candidateId, datetime: c.datetime, status: c.status })),
+      }));
+    return sendJson(res, 200, { confirmed: mine.reservations, pending });
+  }
+  if (req.method === 'POST' && p === '/api/bookings') {
+    // Q-xx: 候補上限（仕様 §4 は通常3〜10件）。超過は TOO_MANY_CANDIDATES
+    const cands = body.candidates || body.candidateDatetimes || [];
+    if (cands.length > 10) return sendJson(res, 400, { error: 'TOO_MANY_CANDIDATES' });
+    const submissionId = `SUB-${newEventId().slice(-8)}`;
+    api.submitReservation(store, {
+      studentId: sid, submissionId, candidateDatetimes: cands,
+      hopeCount: body.desiredCount || cands.length, minutes: body.minutes || 60,
+    }, { at });
+    return sendJson(res, 201, { applicationId: submissionId, status: 'SUBMITTED', candidates: cands.length });
+  }
+  const mChange = p.match(/^\/api\/bookings\/([^/]+)\/change$/);
+  if (req.method === 'POST' && mChange) {
+    const changeId = `CHG-${newEventId().slice(-8)}`;
+    api.requestChange(store, {
+      studentId: sid, reservationId: decodeURIComponent(mChange[1]), changeId,
+      candidateDatetimes: body.candidates || body.candidateDatetimes || [],
+    }, { at });
+    return sendJson(res, 201, { changeId, status: 'SUBMITTED', note: '変更先が確定するまで元予約は有効保持されます' });
+  }
+  const mCancel = p.match(/^\/api\/bookings\/([^/]+)$/);
+  if (req.method === 'DELETE' && mCancel) {
+    api.cancelReservation(store, { studentId: sid, reservationId: decodeURIComponent(mCancel[1]) }, { at });
+    return sendJson(res, 200, { reservationId: decodeURIComponent(mCancel[1]), status: 'CANCELLED', ticketRestored: true });
+  }
+  const mWithdraw = p.match(/^\/api\/applications\/([^/]+)\/candidates\/([^/]+)$/);
+  if (req.method === 'DELETE' && mWithdraw) {
+    api.withdrawCandidate(store, {
+      studentId: sid, submissionId: decodeURIComponent(mWithdraw[1]), candidateId: decodeURIComponent(mWithdraw[2]),
+    }, { at });
+    return sendJson(res, 200, { ok: true });
+  }
+  if (req.method === 'POST' && p === '/api/me/push-subscribe') {
+    // Q-xx: 購読の永続化は未実装（通知基盤と共に実装）。検証のみで受理を返す仮実装。
+    if (!body.subscription || !body.subscription.endpoint) return sendJson(res, 400, { error: 'INVALID_INPUT' });
+    return sendJson(res, 200, { ok: true });
+  }
+  sendJson(res, 404, { error: 'not found' });
+}
+// <<< /BLOCK routes
+
+// >>> BLOCK serverMain type=function
+function createServer() {
+  seedIfEmpty();
+  return http.createServer(handle);
+}
+
+if (require.main === module) {
+  const port = Number(process.env.PORT) || 8787;
+  createServer().listen(port, () => console.log(`teacher UI: http://localhost:${port}/teacher`));
+}
+
+module.exports = { createServer, apiGetState };
+// <<< /BLOCK serverMain

@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>講師 先生画面 — 音楽教室アプリ</title>
+<style>
+  :root {
+    --accent: #4f7d6d;        /* 落ち着いた緑（アクセント1色） */
+    --accent-dark: #3d6355;
+    --accent-soft: #e7f0ed;
+    --ink: #2d3230;
+    --ink-2: #5c6661;
+    --ink-3: #8b948f;
+    --bg: #f6f5f2;            /* 暖かみのあるニュートラル */
+    --surface: #ffffff;
+    --line: #e4e2dc;
+    --danger: #b4574e;
+    --danger-soft: #f7e9e7;
+    --wait: #a67c3d;
+    --wait-soft: #f5ecdd;
+    --ok-soft: #e7f0ed;
+    --radius: 14px;
+    --shadow: 0 2px 10px rgba(45, 50, 48, .06), 0 1px 2px rgba(45, 50, 48, .05);
+  }
+  * { box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Segoe UI", system-ui, sans-serif;
+    margin: 0; background: var(--bg); color: var(--ink); line-height: 1.6;
+  }
+
+  /* ---- ヘッダ ---- */
+  header {
+    background: var(--surface); border-bottom: 1px solid var(--line);
+    padding: 16px 24px 0; position: sticky; top: 0; z-index: 5;
+  }
+  .head-inner { max-width: 1040px; margin: 0 auto; }
+  .head-top { display: flex; align-items: baseline; gap: 12px; padding-bottom: 8px; flex-wrap: wrap; }
+  header h1 { font-size: 20px; margin: 0; letter-spacing: .02em; }
+  header h1 .note { color: var(--accent); }
+  .today-label { color: var(--ink-3); font-size: 13px; }
+  nav { display: flex; gap: 4px; flex-wrap: wrap; }
+  nav button {
+    appearance: none; background: none; border: 0; color: var(--ink-2);
+    font-size: 14px; font-family: inherit; min-height: 44px; padding: 10px 16px;
+    border-radius: 10px 10px 0 0; cursor: pointer; border-bottom: 3px solid transparent;
+  }
+  nav button:hover { background: var(--accent-soft); }
+  nav button.active { color: var(--accent-dark); font-weight: 600; border-bottom-color: var(--accent); }
+
+  /* ---- 本文 ---- */
+  main { max-width: 1040px; margin: 0 auto; padding: 28px 24px 64px; }
+  section.tab { display: none; }
+  section.tab.active { display: block; animation: fade .18s ease; }
+  @keyframes fade { from { opacity: 0; transform: translateY(4px); } }
+  h2 { font-size: 15px; font-weight: 600; color: var(--ink-2); margin: 28px 0 12px; letter-spacing: .04em; }
+  h2:first-child { margin-top: 0; }
+
+  .card {
+    background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+    box-shadow: var(--shadow); padding: 20px 22px; margin-bottom: 14px;
+  }
+  .card h3 { margin: 0 0 4px; font-size: 16px; }
+  .muted { color: var(--ink-3); font-size: 13px; }
+
+  /* ---- ステータス（色＋ラベル両方） ---- */
+  .chip {
+    display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600;
+    padding: 3px 12px; border-radius: 999px; white-space: nowrap;
+  }
+  .chip::before { content: ""; width: 7px; height: 7px; border-radius: 50%; }
+  .chip.confirmed { background: var(--ok-soft); color: var(--accent-dark); } .chip.confirmed::before { background: var(--accent); }
+  .chip.pending   { background: var(--wait-soft); color: var(--wait); }     .chip.pending::before   { background: var(--wait); }
+  .chip.cancelled { background: var(--danger-soft); color: var(--danger); } .chip.cancelled::before { background: var(--danger); }
+  .chip.stopped   { background: var(--danger-soft); color: var(--danger); } .chip.stopped::before   { background: var(--danger); }
+
+  .badge {
+    display: inline-block; background: var(--danger); color: #fff; border-radius: 999px;
+    padding: 1px 9px; font-size: 12px; vertical-align: 2px;
+  }
+
+  /* ---- テーブル ---- */
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 12px 10px; border-bottom: 1px solid var(--line); }
+  th { color: var(--ink-3); font-size: 12px; font-weight: 600; letter-spacing: .05em; }
+  tbody tr:last-child td { border-bottom: 0; }
+  .table-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 6px 18px; margin-bottom: 20px; }
+
+  /* ---- ボタン（44px 以上のタップ領域） ---- */
+  .btn {
+    appearance: none; border: 0; font-family: inherit; font-size: 14px; font-weight: 600;
+    min-height: 44px; padding: 10px 20px; border-radius: 10px; cursor: pointer;
+    background: var(--accent); color: #fff; transition: background .12s;
+  }
+  .btn:hover { background: var(--accent-dark); }
+  .btn:disabled { background: var(--line); color: var(--ink-3); cursor: default; }
+  .btn.sub { background: var(--surface); color: var(--accent-dark); border: 1px solid var(--accent); }
+  .btn.sub:hover { background: var(--accent-soft); }
+  .btn.quiet { background: var(--surface); color: var(--ink-2); border: 1px solid var(--line); }
+  .btn.quiet:hover { background: var(--bg); }
+  .btn-row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+
+  /* ---- フォーム ---- */
+  form.inline { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 20px;
+    background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 16px 18px; }
+  input, select {
+    font-family: inherit; font-size: 14px; min-height: 44px; padding: 8px 12px;
+    border: 1px solid var(--line); border-radius: 10px; background: #fff; color: var(--ink);
+  }
+  input:focus, select:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
+  label.f { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--ink-3); }
+
+  /* ---- 残数グリッド ---- */
+  .stats { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 10px; }
+  .stat { flex: 1 1 140px; background: var(--bg); border-radius: 10px; padding: 12px 14px; }
+  .stat .num { font-size: 24px; font-weight: 700; color: var(--accent-dark); line-height: 1.2; }
+  .stat .lbl { font-size: 12px; color: var(--ink-3); }
+  .divider { border-top: 1px solid var(--line); margin: 14px 0; }
+
+  /* ---- トースト ---- */
+  #toast {
+    position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%);
+    background: var(--ink); color: #fff; padding: 12px 22px; border-radius: 12px;
+    font-size: 14px; display: none; box-shadow: 0 6px 20px rgba(0,0,0,.2); z-index: 20; max-width: 90vw;
+  }
+
+  .empty { color: var(--ink-3); font-size: 14px; background: var(--surface); border: 1px dashed var(--line); border-radius: var(--radius); padding: 28px; text-align: center; }
+
+  @media (max-width: 720px) {
+    header, main { padding-left: 14px; padding-right: 14px; }
+    .stat { flex: 1 1 100%; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="head-inner">
+    <div class="head-top">
+      <h1><span class="note">♪</span> 講師 先生画面</h1>
+      <span class="today-label" id="today-label"></span>
+    </div>
+    <nav>
+      <button data-tab="dashboard" class="active">① ダッシュボード</button>
+      <button data-tab="approvals">② 予約承認待ち</button>
+      <button data-tab="remaining">③ 残数・期限</button>
+      <button data-tab="billing">④ 請求・入金</button>
+      <button data-tab="students">⑤ 生徒マスタ</button>
+    </nav>
+  </div>
+</header>
+<main>
+  <section class="tab active" id="tab-dashboard">
+    <h2>本日のレッスン</h2>
+    <div class="table-card">
+      <table id="today-table"><thead><tr><th>時刻</th><th>生徒</th><th>商品</th><th>状態</th></tr></thead><tbody></tbody></table>
+    </div>
+    <h2>終了済み未確認 <span class="badge" id="unconfirmed-count">0</span></h2>
+    <p class="muted">未確認のまま自動実施はしません（Q-12）。押し忘れは翌朝の通知対象です。</p>
+    <div class="table-card">
+      <table id="unconfirmed-table"><thead><tr><th>日時</th><th>生徒</th><th>予約ID</th></tr></thead><tbody></tbody></table>
+    </div>
+    <div class="btn-row"><button class="btn" id="confirm-all">すべて実施</button></div>
+  </section>
+
+  <section class="tab" id="tab-approvals">
+    <h2>予約承認待ち（候補提出）</h2>
+    <div id="approvals-list"></div>
+  </section>
+
+  <section class="tab" id="tab-remaining">
+    <h2>残数・期限管理（先生画面と生徒画面で一致）</h2>
+    <div id="remaining-list"></div>
+  </section>
+
+  <section class="tab" id="tab-billing">
+    <h2>請求の作成</h2>
+    <form class="inline" id="form-invoice">
+      <label class="f">生徒<select id="inv-student"></select></label>
+      <label class="f">対象月<input id="inv-month" placeholder="2026-12" size="8"></label>
+      <label class="f">金額（円）<input id="inv-amount" placeholder="16000" size="8" type="number"></label>
+      <button class="btn" type="submit">請求を作成</button>
+    </form>
+    <h2>請求・入金・領収書データ</h2>
+    <div id="invoice-list"></div>
+  </section>
+
+  <section class="tab" id="tab-students">
+    <h2>生徒マスタ（PII は画面表示のみ・イベントには刻まない）</h2>
+    <div class="table-card">
+      <table id="students-table"><thead><tr><th>ID</th><th>氏名</th><th>電話</th><th>プラン</th><th>保護者</th></tr></thead><tbody></tbody></table>
+    </div>
+  </section>
+</main>
+<div id="toast" role="status"></div>
+
+<script>
+'use strict';
+let S = null;
+const $ = (sel) => document.querySelector(sel);
+const $$ = (sel) => document.querySelectorAll(sel);
+
+function toast(msg) {
+  const t = $('#toast'); t.textContent = msg; t.style.display = 'block';
+  setTimeout(() => { t.style.display = 'none'; }, 3000);
+}
+
+async function api(path, body) {
+  const res = await fetch(path, body ? {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  } : {});
+  const j = await res.json();
+  if (!res.ok) { toast('エラー: ' + (j.error || res.status)); throw new Error(j.error); }
+  return j;
+}
+
+async function refresh() {
+  S = await api('/api/teacher/state');
+  render();
+}
+
+function esc(s) { return String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+function dt(iso) { return iso.replace('T', ' ').slice(0, 16); }
+
+function render() {
+  $('#today-label').textContent = `本日 ${S.today}`;
+
+  // ① ダッシュボード
+  const tb1 = $('#today-table tbody'); tb1.innerHTML = '';
+  if (!S.dashboard.todayLessons.length) tb1.innerHTML = '<tr><td colspan="4" class="muted">本日のレッスンはありません</td></tr>';
+  for (const l of S.dashboard.todayLessons) {
+    tb1.insertAdjacentHTML('beforeend',
+      `<tr><td>${l.datetime.slice(11, 16)}</td><td>${esc(l.studentName)}</td><td>${l.minutes}分</td>
+       <td><span class="chip confirmed">確定</span></td></tr>`);
+  }
+  const un = S.dashboard.unconfirmed;
+  $('#unconfirmed-count').textContent = un.length;
+  const tb2 = $('#unconfirmed-table tbody'); tb2.innerHTML = '';
+  if (!un.length) tb2.innerHTML = '<tr><td colspan="3" class="muted">未確認はありません</td></tr>';
+  for (const u of un) {
+    tb2.insertAdjacentHTML('beforeend',
+      `<tr><td>${dt(u.datetime)}</td><td>${esc(u.studentName)}</td><td>${u.reservationId}</td></tr>`);
+  }
+  $('#confirm-all').disabled = un.length === 0;
+
+  // ② 承認待ち
+  const al = $('#approvals-list'); al.innerHTML = '';
+  if (!S.pendingApprovals.length) { al.innerHTML = '<div class="empty">承認待ちの申請はありません</div>'; }
+  for (const p of S.pendingApprovals) {
+    const rows = p.candidates.map((c) =>
+      `<tr><td><input type="checkbox" class="cand" data-cid="${c.candidateId}" checked aria-label="${c.candidateId}"></td>
+       <td>${c.candidateId}</td><td>${dt(c.datetime)}</td>
+       <td><span class="chip pending">承認待ち</span></td></tr>`).join('');
+    al.insertAdjacentHTML('beforeend', `<div class="card">
+      <h3>${esc(p.studentName)} <span class="chip pending">承認待ち</span></h3>
+      <div class="muted">希望 ${p.hopeCount} 回・申請 ${p.submissionId}</div>
+      <table><thead><tr><th>選択</th><th>候補ID</th><th>日時</th><th>状態</th></tr></thead><tbody>${rows}</tbody></table>
+      <div class="btn-row">
+        <button class="btn" data-sub="${p.submissionId}" data-act="approve">チェックした候補を承認・確定</button>
+        <button class="btn quiet" data-sub="${p.submissionId}" data-act="reject">チェックした候補を卻下</button>
+      </div>
+    </div>`);
+  }
+
+  // ③ 残数
+  const rl = $('#remaining-list'); rl.innerHTML = '';
+  if (!S.remaining.length) rl.innerHTML = '<div class="empty">生徒の残数データはありません</div>';
+  for (const r of S.remaining) {
+    const stats = Object.entries(r.byProduct).map(([k, v]) =>
+      `<div class="stat"><div class="num">${v.bookable}</div><div class="lbl">${k} / これから予約できる</div></div>
+       <div class="stat"><div class="num">${v.reserved}</div><div class="lbl">${k} / 予約済み</div></div>
+       <div class="stat"><div class="num">${v.bookable + v.reserved + v.consumed}</div><div class="lbl">${k} / 未消化の合計</div></div>` +
+      (v.nextExpiry ? `<div class="stat"><div class="num" style="font-size:15px;padding-top:6px">${v.nextExpiry}</div><div class="lbl">最短期限</div></div>` : '')
+    ).join('');
+    const unpaidHtml = r.unpaid.length
+      ? r.unpaid.map((u) => `<span class="chip ${u.phase === 'hard' ? 'stopped' : 'pending'}">未払い ${u.month}: ${u.amount}円（${u.phase === 'hard' ? '停止中' : '猶予中'}）</span>`).join(' ')
+      : '<span class="muted">未払いなし</span>';
+    rl.insertAdjacentHTML('beforeend', `<div class="card">
+      <h3>${esc(r.studentName)} ${r.stopped ? '<span class="chip stopped">未払い停止中・新規予約不可</span>' : '<span class="chip confirmed">契約中</span>'}</h3>
+      <div class="muted">契約: ${esc(r.contractStatus)} ／ 料金基準 ${esc(r.feeBasisId || '-')}</div>
+      <div class="stats">${stats}</div>
+      <div class="divider"></div>
+      ${unpaidHtml}
+    </div>`);
+  }
+
+  // ④ 請求
+  const sel = $('#inv-student');
+  sel.innerHTML = S.students.map((s) => `<option value="${s.studentId}">${esc(s.name)}</option>`).join('');
+  const il = $('#invoice-list'); il.innerHTML = '';
+  if (!S.invoices.length) il.innerHTML = '<div class="empty">請求データはありません</div>';
+  for (const inv of S.invoices) {
+    const paid = inv.paidAmount, rest = inv.amount - paid;
+    const rc = (inv.receipts || []).map((r) => `領収 ${r.receiptId}`).join(' / ');
+    const statusChip = rest > 0
+      ? (inv.status === 'cancelled' ? '<span class="chip cancelled">取消</span>' : '<span class="chip pending">入金待ち</span>')
+      : '<span class="chip confirmed">入金済み</span>';
+    il.insertAdjacentHTML('beforeend', `<div class="card">
+      <h3>${esc(inv.studentName)} — ${esc(inv.month)} ${inv.amount.toLocaleString()}円 ${statusChip}</h3>
+      <div class="muted">入金 ${paid.toLocaleString()}円 ／ 残 ${rest.toLocaleString()}円</div>
+      <div class="muted">決済: ${(inv.payments || []).map((p) => `${p.providerTxId} ${p.amount.toLocaleString()}円${p.method ? '（' + esc(p.method) + '）' : ''}`).join(', ') || 'なし'} ${rc}</div>
+      <div class="btn-row">
+        ${rest > 0 && inv.status === 'open' ? `<button class="btn" data-inv="${inv.invoiceId}" data-rest="${rest}" data-act="pay">入金登録（残額 ${rest.toLocaleString()}円）</button>` : ''}
+        <button class="btn sub" data-inv="${inv.invoiceId}" data-act="receipt">領収書データ発行</button>
+      </div>
+    </div>`);
+  }
+
+  // ⑤ 生徒マスタ
+  const tb5 = $('#students-table tbody'); tb5.innerHTML = '';
+  for (const s of S.students) {
+    tb5.insertAdjacentHTML('beforeend',
+      `<tr><td>${s.studentId}</td><td>${esc(s.name)}</td><td>${esc(s.phone)}</td><td>${esc(s.plan)}</td><td>${esc(s.guardian || '—')}</td></tr>`);
+  }
+}
+
+$$('nav button').forEach((b) => b.addEventListener('click', () => {
+  $$('nav button').forEach((x) => x.classList.remove('active'));
+  $$('section.tab').forEach((x) => x.classList.remove('active'));
+  b.classList.add('active');
+  $('#tab-' + b.dataset.tab).classList.add('active');
+}));
+
+$('#confirm-all').addEventListener('click', async () => {
+  const r = await api('/api/teacher/confirm-all', {});
+  toast(`${r.executed} 件を実施済みにしました`); refresh();
+});
+
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest('button[data-act]');
+  if (!b) return;
+  const act = b.dataset.act;
+  if (act === 'approve') {
+    const cids = [...$$(`#tab-approvals .cand`)].filter((c) => c.checked).map((c) => c.dataset.cid);
+    const r = await api('/api/teacher/approve', { submissionId: b.dataset.sub, candidateIds: cids, minutes: 60 });
+    toast(`承認しました: ${r.confirmed.join(', ')}`); refresh();
+  } else if (act === 'reject') {
+    const cids = [...$$(`#tab-approvals .cand`)].filter((c) => c.checked).map((c) => c.dataset.cid);
+    await api('/api/teacher/reject', { submissionId: b.dataset.sub, candidateIds: cids });
+    toast('卻下しました（消化なし）'); refresh();
+  } else if (act === 'pay') {
+    await api('/api/teacher/payment', { invoiceId: b.dataset.inv, amount: Number(b.dataset.rest) });
+    toast('入金を登録しました'); refresh();
+  } else if (act === 'receipt') {
+    const r = await api('/api/teacher/receipt', { invoiceId: b.dataset.inv });
+    toast(`領収書データ ${r.receiptId} を発行しました`); refresh();
+  }
+});
+
+$('#form-invoice').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  await api('/api/teacher/invoice', {
+    studentId: $('#inv-student').value, month: $('#inv-month').value, amount: Number($('#inv-amount').value),
+  });
+  toast('請求を作成しました'); refresh();
+});
+
+refresh();
+</script>
+</body>
+</html>
