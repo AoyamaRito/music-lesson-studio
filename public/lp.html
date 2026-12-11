@@ -1,4 +1,3 @@
-<!-- >>> BLOCK main type=file -->
 <!DOCTYPE html>
 <html lang="ja">
 <head>
@@ -6,51 +5,75 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Music Lesson Studio — レッスンのご案内</title>
 <style>
-  :root { --accent: #4f7d6f; --ink: #2b3a35; --bg: #f7f5f1; }
-  * { margin: 0; padding: 0; box-sizing: border-box; }
-  body { font-family: "Hiragino Kaku Gothic ProN", "Noto Sans JP", sans-serif; color: var(--ink); background: var(--bg); line-height: 1.8; }
-  .hero { background: linear-gradient(135deg, #4f7d6f, #3a5f54); color: #fff; text-align: center; padding: 96px 24px 80px; }
-  .hero h1 { font-size: clamp(28px, 6vw, 44px); letter-spacing: .04em; }
-  .hero p { margin-top: 16px; font-size: 17px; opacity: .92; }
-  .cta { display: inline-block; margin-top: 32px; background: #fff; color: var(--accent); font-weight: bold; padding: 16px 48px; border-radius: 999px; text-decoration: none; font-size: 17px; box-shadow: 0 4px 16px rgba(0,0,0,.18); }
-  section { max-width: 880px; margin: 0 auto; padding: 56px 24px; }
-  h2 { font-size: 24px; color: var(--accent); margin-bottom: 24px; text-align: center; }
-  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 20px; }
-  .card { background: #fff; border-radius: 14px; padding: 28px; box-shadow: 0 2px 10px rgba(0,0,0,.06); }
-  .card h3 { font-size: 18px; margin-bottom: 8px; }
-  .card p { font-size: 15px; opacity: .85; }
-  .steps { counter-reset: s; list-style: none; max-width: 560px; margin: 0 auto; }
-  .steps li { position: relative; padding: 0 0 24px 56px; }
-  .steps li::before { counter-increment: s; content: counter(s); position: absolute; left: 0; top: 2px; width: 36px; height: 36px; border-radius: 50%; background: var(--accent); color: #fff; display: flex; align-items: center; justify-content: center; font-weight: bold; }
-  footer { text-align: center; padding: 48px 24px; font-size: 13px; opacity: .6; }
-  @media (max-width: 480px) { .hero { padding: 72px 20px 56px; } section { padding: 40px 20px; } }
+  /* コンクリート打ち抜き — 黒 / 赤 / 白 ・ 直角 ・ フラット */
+  :root { --red: #c1121f; --ink: #17181a; --line: #c9c6c0; --bg: #e9e7e3; --panel: #f7f6f4; --dark: #131417; }
+  * { margin: 0; padding: 0; box-sizing: border-box; border-radius: 0 !important; box-shadow: none !important; }
+  body {
+    font-family: "Hiragino Kaku Gothic ProN", "Noto Sans JP", sans-serif;
+    color: var(--ink); line-height: 1.8;
+    background:
+      repeating-linear-gradient(0deg, rgba(0,0,0,.014) 0 2px, transparent 2px 5px),
+      repeating-linear-gradient(90deg, rgba(0,0,0,.008) 0 3px, transparent 3px 7px),
+      linear-gradient(180deg, #ebe9e5, #e3e1dc);
+  }
+  .hero { background: var(--dark); color: #fff; padding: 110px 24px 90px; border-bottom: 4px solid var(--red); }
+  .hero-inner { max-width: 880px; margin: 0 auto; }
+  .hero h1 { font-size: clamp(30px, 6.5vw, 52px); letter-spacing: .1em; font-weight: 800; line-height: 1.25; }
+  .hero p { margin-top: 22px; font-size: 16px; color: #b6b9bd; max-width: 46em; }
+  .hero-actions { margin-top: 40px; display: flex; gap: 14px; flex-wrap: wrap; }
+  .cta { display: inline-block; background: var(--red); color: #fff; font-weight: 700; padding: 18px 52px; text-decoration: none; font-size: 16px; letter-spacing: .08em; }
+  .cta:hover { background: #fff; color: var(--ink); }
+  .cta.ghost { background: transparent; border: 1px solid #5a5e63; color: #fff; }
+  .cta.ghost:hover { border-color: #fff; color: #fff; }
+  section { max-width: 880px; margin: 0 auto; padding: 72px 24px; }
+  h2 { font-size: 13px; color: #7c7f81; letter-spacing: .28em; margin-bottom: 8px; }
+  .rule { width: 42px; height: 3px; background: var(--red); margin-bottom: 36px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); }
+  .card { background: var(--panel); padding: 34px 28px; }
+  .card h3 { font-size: 17px; margin-bottom: 10px; padding-left: 14px; border-left: 4px solid var(--red); }
+  .card p { font-size: 14px; color: #53575a; }
+  .steps { counter-reset: s; list-style: none; max-width: 640px; }
+  .steps li { position: relative; padding: 18px 0 18px 66px; border-bottom: 1px solid var(--line); }
+  .steps li:last-child { border-bottom: 0; }
+  .steps li::before { counter-increment: s; content: counter(s, decimal-leading-zero); position: absolute; left: 0; top: 14px; font-size: 26px; font-weight: 800; color: #17181a; opacity: .25; letter-spacing: .04em; }
+  .steps li strong { display: block; font-size: 16px; }
+  .steps li span { font-size: 14px; color: #53575a; }
+  footer { background: var(--dark); color: #7f8387; text-align: center; padding: 40px 24px 36px; font-size: 12px; letter-spacing: .1em; }
+  footer a { color: #b6b9bd; text-decoration: none; display: inline-block; padding: 10px 14px; border-bottom: 1px solid transparent; }
+  footer a:hover { color: #fff; border-bottom-color: var(--red); }
+  @media (max-width: 480px) { .hero { padding: 80px 20px 64px; } section { padding: 56px 20px; } }
 </style>
 </head>
 <body>
 <header class="hero">
-  <h1>Music Lesson Studio</h1>
-  <p>一人ひとりに合わせた、丁寧な音楽レッスン。<br>月3回〜・60分/120分コース・初心者歓迎。</p>
-  <a class="cta" href="/student">レッスンを予約する</a>
+  <div class="hero-inner">
+    <h1>Music Lesson Studio</h1>
+    <p>一人ひとりに合わせた、丁寧な音楽レッスン。<br>月3回〜・60分/120分コース・初心者歓迎。</p>
+    <div class="hero-actions">
+      <a class="cta" href="/student">レッスンを予約する</a>
+      <a class="cta ghost" href="/login">先生ログイン（講師専用）</a>
+    </div>
+  </div>
 </header>
 <section>
-  <h2>ご利用の流れ</h2>
+  <h2>PROCESS — ご利用の流れ</h2>
+  <div class="rule"></div>
   <ol class="steps">
-    <li><strong>レッスン予約</strong><br>生徒画面から希望日時を申請します（複数候補の提出OK）。</li>
-    <li>日程確定<br>講師が確認のうえ、確定日時を通知します。</li>
-    <li><strong>レッスン受講</strong><br>確定した日時でレッスン。変更・キャンセルは期日前まで画面から可能です。</li>
-    <li><strong>ご請求</strong><br>受講分は月まとめでご請求。入金履歴・領収書も画面で確認できます。</li>
+    <li><strong>レッスン予約</strong><br><span>生徒画面から希望日時を申請します（複数候補の提出OK）。</span></li>
+    <li><strong>日程確定</strong><br><span>講師が確認のうえ、確定日時を通知します。</span></li>
+    <li><strong>レッスン受講</strong><br><span>確定した日時でレッスン。変更・キャンセルは期日前まで画面から可能です。</span></li>
+    <li><strong>ご請求</strong><br><span>受講分は月まとめでご請求。入金履歴・領収書も画面で確認できます。</span></li>
   </ol>
 </section>
 <section>
-  <h2>レッスンコース</h2>
+  <h2>COURSES — レッスンコース</h2>
+  <div class="rule"></div>
   <div class="cards">
     <div class="card"><h3>60分コース</h3><p>月3回 / 月4回から選べる標準コース。基礎からじっくり。</p></div>
     <div class="card"><h3>120分コース</h3><p>じっくり集中したい方に。60分コースとは別枠でご用意しています。</p></div>
     <div class="card"><h3>目的別レッスン</h3><p>発表会・オーディションなど、目的に合わせた短期集中も相談可。</p></div>
   </div>
 </section>
-<footer>© Music Lesson Studio<br><a href="/student" style="color:inherit;display:inline-block;padding:12px">生徒ログイン</a><a href="/login" style="color:inherit;display:inline-block;padding:12px">先生ログイン（講師専用）</a></footer>
+<footer>© Music Lesson Studio<br><a href="/student">生徒ログイン</a><a href="/login">先生ログイン（講師専用）</a></footer>
 </body>
 </html>
-
-<!-- <<< /BLOCK main -->
