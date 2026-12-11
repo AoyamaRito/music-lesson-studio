@@ -288,15 +288,47 @@ async function handle(req, res) {
     return res.end(html);
   };
   try {
+    // ---- 先生ログイン（デモ） ----
+    // TEACHER_PASSWORD が設定されているときだけ認証ゲートが有効（テスト/ローカル開発は素通し）。
+    // @why: 先生画面には生徒の氏名・電話（PII）が表示されるため、URL を知っているだけでは開けないようにする。
+    //   本番は Railway の環境変数 TEACHER_PASSWORD でパスワードを設定。デモ配布用に画面に初期値 demo1234 を表示。
+    const demoPw = process.env.TEACHER_PASSWORD || null;
+    const DEMO_COOKIE = 'teacher_demo';
+    const cookieOf = (req) => Object.fromEntries(String(req.headers.cookie || '').split(';').filter(Boolean).map((c) => {
+      const i = c.indexOf('='); return [c.slice(0, i).trim(), decodeURIComponent(c.slice(i + 1).trim())];
+    }));
+    const teacherAuthed = demoPw ? cookieOf(req)[DEMO_COOKIE] === 'demo-session' : true;
+    const guardTeacher = () => sendJson(res, 401, { error: 'AUTH_REQUIRED' });
+
+    if (req.method === 'POST' && p === '/api/teacher/login') {
+      const body = await readBody(req);
+      if (String(body.password || '') === String(demoPw)) {
+        res.writeHead(200, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Set-Cookie': `${DEMO_COOKIE}=demo-session; Path=/; HttpOnly; SameSite=Lax; Max-Age=43200`,
+        });
+        return res.end(JSON.stringify({ ok: true }));
+      }
+      return sendJson(res, 401, { error: 'WRONG_PASSWORD' });
+    }
+    if (req.method === 'GET' && (p === '/login' || p === '/teacher-login')) {
+      return teacherAuthed ? res.writeHead(302, { Location: '/teacher' }).end() : serve('login.html');
+    }
     if (req.method === 'GET' && p === '/') return serve('lp.html'); // 暫定LP
     if (req.method === 'GET' && p === '/teacher') {
-      return serve('teacher.html');
+      return teacherAuthed ? serve('teacher.html') : serve('login.html'); // 未ログインはログイン画面
     }
     if (req.method === 'GET' && p === '/student') { // 生徒画面（teacher と同様の静的配信）
       return serve('student.html');
     }
-    if (req.method === 'GET' && p === '/api/teacher/state') return sendJson(res, 200, apiGetState());
-    if (req.method === 'POST' && p === '/api/teacher/confirm-all') return sendJson(res, 200, apiConfirmAll());
+    if (req.method === 'GET' && p === '/api/teacher/state') {
+      if (!teacherAuthed) return guardTeacher();
+      return sendJson(res, 200, apiGetState());
+    }
+    if (req.method === 'POST' && p === '/api/teacher/confirm-all') {
+      if (!teacherAuthed) return guardTeacher();
+      return sendJson(res, 200, apiConfirmAll());
+    }
     if (p.startsWith('/api/me/') || p === '/api/bookings' || p.startsWith('/api/bookings/') || p.startsWith('/api/applications/')) {
       return handleStudentApi(req, res, url, p);
     }
@@ -312,6 +344,7 @@ async function handle(req, res) {
       };
       const fn = map[p];
       if (fn) {
+        if (!teacherAuthed) return guardTeacher(); // 先生系POSTもログイン必須
         const out = fn(body);
         return sendJson(res, out.error ? 400 : 200, out);
       }

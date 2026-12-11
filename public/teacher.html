@@ -243,7 +243,9 @@ function toast(msg) {
 
 let autoTimer = null;
 async function refresh() {
-  S = await api('/api/teacher/state');
+  // @why: セッション期限切れ・未ログイン時に、エラートーストの代わりにログイン画面へ迷わず誘導する。
+  try { S = await api('/api/teacher/state'); }
+  catch (e) { if (String(e.message).includes('AUTH_REQUIRED')) { location.href = '/login'; return; } throw e; }
   render();
   const u = $('#updated-label');
   if (u) u.textContent = `更新 ${new Date().toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' })}`;

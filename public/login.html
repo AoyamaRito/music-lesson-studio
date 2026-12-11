@@ -1,0 +1,69 @@
+<!-- >>> BLOCK main type=file -->
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>先生ログイン — Music Lesson Studio</title>
+<style>
+  :root { --accent:#4f7d6f; --accent-dark:#3d6355; --accent-soft:#e7f0ed; --ink:#2d3230; --ink-2:#5c6661; --ink-3:#8b948f; --bg:#f6f5f2; --line:#e4e2dc; --radius:14px; --shadow:0 2px 10px rgba(45,50,48,.08); }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { font-family:-apple-system,BlinkMacSystemFont,"Hiragino Kaku Gothic ProN","Yu Gothic UI",system-ui,sans-serif; background:var(--bg); color:var(--ink); min-height:100vh; display:flex; align-items:center; justify-content:center; padding:24px; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:var(--radius); box-shadow:var(--shadow); max-width:400px; width:100%; padding:40px 32px; }
+  .badge-demo { display:inline-block; background:var(--accent-soft); color:var(--accent-dark); font-size:12px; font-weight:700; padding:4px 14px; border-radius:999px; margin-bottom:18px; }
+  h1 { font-size:22px; margin-bottom:6px; }
+  .sub { color:var(--ink-3); font-size:13px; margin-bottom:24px; line-height:1.7; }
+  .sub a { display:inline-block; padding:6px 2px; min-height:24px; color:var(--accent-dark); font-weight:600; }
+  .hint { background:var(--accent-soft); border-radius:10px; padding:12px 16px; font-size:13px; color:var(--accent-dark); margin-bottom:20px; line-height:1.8; }
+  label { display:block; font-size:13px; font-weight:600; color:var(--ink-2); margin-bottom:6px; }
+  input { width:100%; min-height:48px; border:1px solid var(--line); border-radius:10px; padding:0 14px; font-size:16px; font-family:inherit; margin-bottom:18px; }
+  input:focus { outline:2px solid var(--accent); border-color:var(--accent); }
+  button { width:100%; min-height:52px; background:var(--accent); color:#fff; border:0; border-radius:12px; font-size:16px; font-weight:700; font-family:inherit; cursor:pointer; }
+  button:hover { background:var(--accent-dark); }
+  .err { color:#b4574e; font-size:13px; margin-top:12px; min-height:18px; text-align:center; }
+  .links { margin-top:22px; display:flex; gap:16px; justify-content:center; font-size:13px; }
+  .links a { color:var(--ink-2); text-decoration:none; padding:8px; }
+  .links a:hover { color:var(--accent-dark); text-decoration:underline; }
+</style>
+</head>
+<body>
+<div class="card">
+  <span class="badge-demo">デモ版</span>
+  <h1>♪ 先生ログイン</h1>
+  <p class="sub">講師（先生）専用の管理画面です。<br>生徒の方は <a href="/student">生徒画面</a> をご利用ください。</p>
+  <div class="hint">
+    🔑 <strong>デモ用パスワード: <code id="demo-pw">demo1234</code></strong><br>
+    入力欄に自動で入っています。そのまま「ログイン」を押してOKです。
+  </div>
+  <form id="login-form">
+    <label for="password">パスワード</label>
+    <input id="password" type="password" autocomplete="current-password" value="demo1234" min="1">
+    <button type="submit">ログイン</button>
+    <div class="err" id="err"></div>
+  </form>
+  <div class="links">
+    <a href="/">← TOPへ</a>
+    <a href="/student">生徒画面へ →</a>
+  </div>
+</div>
+<script>
+document.getElementById('login-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const err = document.getElementById('err');
+  err.textContent = '';
+  try {
+    const r = await fetch('/api/teacher/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password: document.getElementById('password').value }),
+    });
+    if (r.ok) { location.href = '/teacher'; return; }
+    if (r.status === 401) err.textContent = 'パスワードが違います（デモ: demo1234）';
+    else err.textContent = 'エラーが発生しました（' + r.status + '）';
+  } catch (_) { err.textContent = '通信エラーです。時間をおいて再試行してください。'; }
+});
+</script>
+</body>
+</html>
+
+<!-- <<< /BLOCK main -->

@@ -176,3 +176,38 @@ test('GET /api/me/invoices が自分の請求のみ返す・push-subscribe は�
     assert.equal(push.status, 200);
   });
 });
+
+test('先生ログインゲート: TEACHER_PASSWORD 設定時は /teacher がログイン画面・正しいパスワードで最新TODO', async () => {
+  await withServer(async (base, dataDir) => {
+    // 未設定ならゲートなし（既存テスト互換）
+    const open = await fetch(`${base}/teacher`);
+    assert.match(await open.text(), /講師 先生画面/);
+
+    // ゲートON
+    process.env.TEACHER_PASSWORD = 'demo1234';
+    try {
+      const gated = await fetch(`${base}/teacher`);
+      const t = await gated.text();
+      assert.match(t, /先生ログイン/);
+      assert.doesNotMatch(t, /講師 先生画面/);
+
+      const denied = await fetch(`${base}/api/teacher/state`);
+      assert.equal(denied.status, 401);
+
+      const bad = await fetch(`${base}/api/teacher/login`, { method: 'POST', body: JSON.stringify({ password: 'ng' }) });
+      assert.equal(bad.status, 401);
+
+      const login = await fetch(`${base}/api/teacher/login`, { method: 'POST', body: JSON.stringify({ password: 'demo1234' }) });
+      assert.equal(login.status, 200);
+      const cookie = login.headers.get('set-cookie').split(';')[0];
+
+      const ok = await fetch(`${base}/api/teacher/state`, { headers: { cookie } });
+      assert.equal(ok.status, 200);
+
+      const page = await fetch(`${base}/teacher`, { headers: { cookie } });
+      assert.match(await page.text(), /講師 先生画面/);
+    } finally {
+      delete process.env.TEACHER_PASSWORD;
+    }
+  });
+});
