@@ -279,16 +279,20 @@ function studentIdOf(req, url, body) {
 async function handle(req, res) {
   const url = new URL(req.url, 'http://localhost');
   const p = url.pathname;
+  const school = process.env.SCHOOL_NAME || 'Music Lesson Studio'; // Q-xx: 表示名は環境変数で差替（コードには固定名を刻まない）
+  const serve = (file, title) => {
+    let html = fs.readFileSync(path.join(PUBLIC_DIR, file), 'utf8');
+    html = html.split('Music Lesson Studio').join(school);
+    if (title) html = html.replace('</title>', ` — ${school}</title>`);
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    return res.end(html);
+  };
   try {
     if (req.method === 'GET' && (p === '/' || p === '/teacher')) {
-      const html = fs.readFileSync(path.join(PUBLIC_DIR, 'teacher.html'));
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      return res.end(html);
+      return serve('teacher.html');
     }
     if (req.method === 'GET' && p === '/student') { // 生徒画面（teacher と同様の静的配信）
-      const html = fs.readFileSync(path.join(PUBLIC_DIR, 'student.html'));
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      return res.end(html);
+      return serve('student.html');
     }
     if (req.method === 'GET' && p === '/api/teacher/state') return sendJson(res, 200, apiGetState());
     if (req.method === 'POST' && p === '/api/teacher/confirm-all') return sendJson(res, 200, apiConfirmAll());
