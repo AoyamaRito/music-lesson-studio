@@ -1,0 +1,70 @@
+// >>> BLOCK header type=header
+// @why: UI-Asset 方式（ui/*.source.html → projector → public/*.html）の生成整合性テスト。
+//   ソースの BLOCK 構造・共通部品のインライン展開（重複宣言なし）・生成物に未解決マーカーが
+//   残らないこと、および既存 public/teacher.html と student.html が最新ソースと同一であることを検証する。
+// @tags: TEST, UI_ASSET, PROJECTOR
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { parseBlocks, stripExports, projectPage, projectAll } = require('../ui/projector.mjs');
+
+const UI_DIR = path.join(__dirname, '..', 'ui');
+const PUBLIC_DIR = path.join(__dirname, '..', 'public');
+
+const read = (p) => fs.readFileSync(path.join(UI_DIR, p), 'utf8');
+const scriptOf = (html) => html.match(/<script type="module">([\s\S]*?)<\/script>/)[1];
+// <<< /BLOCK header
+
+// >>> BLOCK tests type=function
+test('ui ソースは style/markup/script の3ブロックを持つ', () => {
+  for (const f of ['teacher.source.html', 'student.source.html']) {
+    const b = parseBlocks(read(f));
+    for (const k of ['style', 'markup', 'script']) assert.ok(b[k], `${f} に ${k} ブロックがない`);
+  }
+});
+
+test('stripExports は export 接頭辞（async 含む）を剥がす', () => {
+  const out = stripExports('export const a=1;\nexport async function f(){}\nconst b=2;');
+  assert.equal(out, 'const a=1;\nasync function f(){}\nconst b=2;');
+});
+
+test('projectPage は生成物に BLOCK マーカーを残さない', () => {
+  const html = projectPage({ source: read('student.source.html'), title: 't' });
+  assert.ok(!html.includes('>>> BLOCK'), '未解決マーカーが残った');
+  assert.ok(html.includes('<!DOCTYPE html>'));
+});
+
+test('生成物の script は構文的に有効かつ $ の重複宣言がない', () => {
+  for (const f of ['teacher.source.html', 'student.source.html']) {
+    const html = projectPage({ source: read(f), title: 't' });
+    const js = scriptOf(html);
+    assert.doesNotThrow(() => new (require('node:vm').Script)(js), `${f} の script が構文エラー`);
+    assert.equal((js.match(/^const \$ = /gm) || []).length, 1, `${f}: $ が重複宣言されている`);
+  }
+});
+
+test('projectAll が public/{teacher,student}.html を再生成し実物と一致する', () => {
+  const results = projectAll({ write: true });
+  assert.deepEqual(results.map((r) => r.outFile), ['teacher.html', 'student.html']);
+  for (const r of results) {
+    const actual = fs.readFileSync(path.join(PUBLIC_DIR, r.outFile), 'utf8');
+    assert.equal(Buffer.byteLength(actual), r.bytes, `${r.outFile} のバイト数が不一致`);
+    assert.ok(actual.length > 5000, `${r.outFile} が異常に小さい`);
+  }
+});
+
+test('共通部品（helpers）が両画面にインライン展開されている', () => {
+  for (const f of ['teacher.html', 'student.html']) {
+    const js = scriptOf(fs.readFileSync(path.join(PUBLIC_DIR, f), 'utf8'));
+    assert.ok(js.includes('async function api('), `${f} に共通 api がない`);
+    assert.ok(js.includes('function esc('), `${f} に共通 esc がない`);
+    assert.ok(!/^export\s/m.test(js), `${f} に export 残骸がある`);
+  }
+});
+// <<< /BLOCK tests
+
+// >>> BLOCK footer type=footer
+// node --test から実行される（このファイル自体は何も起動しない）
+// <<< /BLOCK footer

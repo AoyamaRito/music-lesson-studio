@@ -8,6 +8,25 @@
 - Square決済土台・通知レイヤ・Google Calendar一方向反映・バックアップ/復旧
 - 先生画面（public/teacher.html）・生徒画面（public/student.html）
 
+## amaterasu-v10 チップ構成（2026-12 追記）
+
+// @why: [2026-12-11] 大規模改修に備えドメインロジックをチップ単位へ局所化。改修は1チップ＋対応する投影モジュールに収まる。
+// @tags: SPEC, AMATERASU_V10, CHIP_LOCALIZATION
+
+- `src/micros/` — defineChip ベースのドメインチップ（純粋 run・副作用なし）
+  - `m_event_schema.mjs` — イベントスキーマ検証（schema.js）
+  - `m_booking.mjs` — 予約投影（booking.js）
+  - `m_billing.mjs` — 請求ドメイン（invoicing/refunds/unpaid/contractPrice）
+  - `m_reports.mjs` — 残数・集計（remaining/reports）
+  - `index.mjs` — defineMicro へ載せ替え＋`verifyStudio()` / `runStudioOnce()` 入口
+- `wires/studio.wires` — 配線（イベント検証 → 3投影の並列ファンアウト → res.* 取り出し、FLT 伝播つき）
+- 静的検証と1回実行:
+  ```
+  node /home/aoyama/.local/share/amaterasu-yume/AMATERASU-YUME-PORTABLE/amaterasu-v10/amaterasu.mjs verify --wires wires/studio.wires --dir src/micros
+  node /home/aoyama/.local/share/amaterasu-yume/AMATERASU-YUME-PORTABLE/amaterasu-v10/amaterasu.mjs run    --wires wires/studio.wires --dir src/micros --vars '{"req.EVENTS":[],"req.NOW":"2025-05-20T10:00:00+09:00"}'
+  ```
+- チップ経由のテスト: `test/micros.test.mjs`（既存直接投影との等価性も検証）
+
 ## 起動
 ```
 node src/server.js   # http://localhost:8787/teacher /student

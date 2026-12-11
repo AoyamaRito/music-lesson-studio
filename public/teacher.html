@@ -1,11 +1,11 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-<meta charset="utf-8">
+<meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>講師 先生画面 — 音楽教室アプリ</title>
 <style>
-  :root {
+:root {
     --accent: #4f7d6d;        /* 落ち着いた緑（アクセント1色） */
     --accent-dark: #3d6355;
     --accent-soft: #e7f0ed;
@@ -39,6 +39,12 @@
   header h1 { font-size: 20px; margin: 0; letter-spacing: .02em; }
   header h1 .note { color: var(--accent); }
   .today-label { color: var(--ink-3); font-size: 13px; }
+  .updated { color: var(--ink-3); font-size: 12px; margin-left: auto; }
+  .student-link { color: var(--accent-dark); font-size: 13px; text-decoration: none; border: 1px solid var(--accent-soft); background: var(--accent-soft); border-radius: 999px; padding: 6px 14px; white-space: nowrap; min-height: 32px; display: inline-flex; align-items: center; }
+  .student-link:hover { background: var(--accent-dark); color: #fff; }
+  .head-actions { display: flex; align-items: center; gap: 8px; }
+  .auto-toggle { background: none; border: 1px solid var(--line); color: var(--ink-2); border-radius: 999px; padding: 5px 12px; font-size: 12px; cursor: pointer; font-family: inherit; min-height: 32px; }
+  .auto-toggle.on { border-color: var(--accent); color: var(--accent-dark); background: var(--accent-soft); }
   nav { display: flex; gap: 4px; flex-wrap: wrap; }
   nav button {
     appearance: none; background: none; border: 0; color: var(--ink-2);
@@ -47,6 +53,8 @@
   }
   nav button:hover { background: var(--accent-soft); }
   nav button.active { color: var(--accent-dark); font-weight: 600; border-bottom-color: var(--accent); }
+  .nav-badge { display: inline-block; background: var(--accent); color: #fff; font-size: 11px; font-weight: 700; border-radius: 999px; padding: 1px 8px; margin-left: 4px; }
+  .nav-badge.warn { background: var(--wait); }
 
   /* ---- 本文 ---- */
   main { max-width: 1040px; margin: 0 auto; padding: 28px 24px 64px; }
@@ -138,12 +146,17 @@
     <div class="head-top">
       <h1><span class="note">♪</span> 講師 先生画面</h1>
       <span class="today-label" id="today-label"></span>
+      <span class="updated" id="updated-label"></span>
+      <span class="head-actions">
+        <button class="auto-toggle" id="auto-toggle" type="button">自動更新 ON</button>
+        <a class="student-link" href="/student">生徒画面へ →</a>
+      </span>
     </div>
     <nav>
       <button data-tab="dashboard" class="active">① ダッシュボード</button>
-      <button data-tab="approvals">② 予約承認待ち</button>
+      <button data-tab="approvals">② 予約承認待ち <span class="nav-badge" id="nav-approvals" hidden>0</span></button>
       <button data-tab="remaining">③ 残数・期限</button>
-      <button data-tab="billing">④ 請求・入金</button>
+      <button data-tab="billing">④ 請求・入金 <span class="nav-badge warn" id="nav-billing" hidden>0</span></button>
       <button data-tab="students">⑤ 生徒マスタ</button>
     </nav>
   </div>
@@ -192,37 +205,72 @@
   </section>
 </main>
 <div id="toast" role="status"></div>
-
-<script>
+<script type="module">
 'use strict';
 let S = null;
+// @why: 講師・生徒の両画面で同一仕様の共通部品（DOM取得/API呼び出し/XSSエスケープ/日時整形/トースト）。
+//   改修を ui/shared/helpers.mjs 1箇所に集めるため、projector が両画面の script ブロックにインライン展開する。
+//   Node のテストからも import できるよう export 付きで書き、projector が export 接頭辞を剥がしてインライン化する。
+// @tags: UI, SHARED, HELPERS, PROJECTOR
+'use strict';
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => document.querySelectorAll(sel);
 
-function toast(msg) {
-  const t = $('#toast'); t.textContent = msg; t.style.display = 'block';
-  setTimeout(() => { t.style.display = 'none'; }, 3000);
+function esc(s) { return String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+function dt(iso) { return String(iso ?? '').replace('T', ' ').slice(0, 16); }
+function fmt(iso) {
+  try { return new Date(iso).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }); }
+  catch (_) { return iso; }
 }
 
-async function api(path, body) {
-  const res = await fetch(path, body ? {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-  } : {});
-  const j = await res.json();
-  if (!res.ok) { toast('エラー: ' + (j.error || res.status)); throw new Error(j.error); }
+async function api(path, opt) {
+  // opt が body そのもの（method 等を持たないオブジェクト）なら POST JSON に正規化する
+  let o = opt || {};
+  if (o && !o.method && !o.headers && !o.body) o = { method: 'POST', body: o };
+  const init = Object.assign({ credentials: 'same-origin', headers: { 'Content-Type': 'application/json' } }, o);
+  if (init.body && typeof init.body !== 'string') init.body = JSON.stringify(init.body);
+  const res = await fetch(path, init);
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok) { const msg = 'エラー: ' + (j.error || res.status); if (typeof document !== 'undefined') toast(msg); throw new Error(j.error || ('HTTP ' + res.status)); }
   return j;
 }
 
+function toast(msg) {
+  const t = document.querySelector('#toast'); if (!t) return;
+  t.textContent = msg; t.style.display = 'block';
+  setTimeout(() => { t.style.display = 'none'; }, 3000);
+}
+
+let autoTimer = null;
 async function refresh() {
   S = await api('/api/teacher/state');
   render();
+  const u = $('#updated-label');
+  if (u) u.textContent = `更新 ${new Date().toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' })}`;
 }
 
-function esc(s) { return String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
-function dt(iso) { return iso.replace('T', ' ').slice(0, 16); }
+function setupAuto() {
+  const btn = $('#auto-toggle');
+  if (!btn) return;
+  let on = true;
+  const apply = () => {
+    btn.classList.toggle('on', on);
+    btn.textContent = on ? '自動更新 ON' : '自動更新 OFF';
+    if (autoTimer) { clearInterval(autoTimer); autoTimer = null; }
+    if (on) autoTimer = setInterval(refresh, 60000);
+  };
+  btn.addEventListener('click', () => { on = !on; apply(); });
+  apply();
+}
+
 
 function render() {
   $('#today-label').textContent = `本日 ${S.today}`;
+
+  // ナビバッジ（承認待ち件数・未払い停止件数）
+  const nb1 = $('#nav-approvals'), nb2 = $('#nav-billing');
+  if (nb1) { const n = (S.pendingApprovals || []).length; nb1.textContent = n; nb1.hidden = n === 0; }
+  if (nb2) { const n = (S.remaining || []).filter((r) => r.stopped).length; nb2.textContent = n; nb2.hidden = n === 0; }
 
   // ① ダッシュボード
   const tb1 = $('#today-table tbody'); tb1.innerHTML = '';
@@ -354,7 +402,7 @@ $('#form-invoice').addEventListener('submit', async (e) => {
   toast('請求を作成しました'); refresh();
 });
 
-refresh();
+refresh(); setupAuto();
 </script>
 </body>
 </html>

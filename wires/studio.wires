@@ -1,0 +1,6 @@
+// music-lesson-studio ドメイン配線: イベント検証 → 予約/請求/集計の並列投影 → 結果取り出し
+// @why: FLT はチップ間の故障伝播レーン。検証チェーンの元に故障が来たら下流へ伝播させ、投影チップは沈黙（High-Z）させる。
+w_in: m_event_schema.in_list_events <- req.EVENTS
+w_flt: m_event_schema.in_FLT <- req.FLT
+>w_in w_fan: m_booking.in_list_events <- m_event_schema.out_list_events ; m_booking.in_FLT <- m_event_schema.out_FLT ; m_billing.in_list_events <- m_event_schema.out_list_events ; m_billing.in_FLT <- m_event_schema.out_FLT ; m_billing.in_txt_now <- req.NOW ; m_reports.in_list_events <- m_event_schema.out_list_events ; m_reports.in_FLT <- m_event_schema.out_FLT
+>w_fan w_out: res.valid <- m_event_schema.out_flag_valid ; res.errors <- m_event_schema.out_list_errors ; res.booking <- m_booking.out_obj_state ; res.invoices <- m_billing.out_obj_invoices ; res.refunds <- m_billing.out_obj_refunds ; res.unpaid <- m_billing.out_obj_unpaid ; res.contractPrice <- m_billing.out_obj_contract_price ; res.remaining <- m_reports.out_obj_remaining ; res.reports <- m_reports.out_obj_reports ; res.stage = "completed"

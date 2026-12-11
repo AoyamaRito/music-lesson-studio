@@ -3,10 +3,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#1f2937">
 <title>Music Lesson Studio 生徒画面</title>
 <style>
-/* >>> BLOCK style type=css */
 :root{--ink:#1f2937;--sub:#6b7280;--line:#e5e7eb;--bg:#f7f7f8;--card:#fff;--accent:#2563eb;--ok:#059669;--warn:#b45309;--bad:#b91c1c;}
 *{box-sizing:border-box;}
 body{margin:0;font-family:system-ui,-apple-system,"Hiragino Sans",sans-serif;background:var(--bg);color:var(--ink);font-size:15px;line-height:1.5;}
@@ -50,11 +48,9 @@ button.act.primary{background:var(--accent);color:#fff;border-color:var(--accent
 .cand-list input[type="datetime-local"]{min-height:44px;font-size:14px;border:1px solid var(--line);border-radius:8px;padding:6px;max-width:100%;}
 .hidden{display:none;}
 footer{font-size:11px;color:var(--sub);text-align:center;padding:8px;}
-/* <<< /BLOCK style */
 </style>
 </head>
 <body>
-<!-- >>> BLOCK app type=markup -->
 <header class="app">
   <h1>Music Lesson Studio</h1>
   <div class="next" id="nextConfirmed">読み込み中…</div>
@@ -138,18 +134,42 @@ footer{font-size:11px;color:var(--sub);text-align:center;padding:8px;}
 
   <footer>仕様: 仕様書ドラフト §3.1〜§3.2・§3.4（残数3区分・締切は日本時間の暦日）</footer>
 </main>
-<!-- <<< /BLOCK app -->
-<script>
-/* >>> BLOCK script type=script */
+<script type="module">
 'use strict';
-const $=(s)=>document.querySelector(s);
 let product='60';
 let remainData=null,bookingData=null;
 
-async function api(path,opt){
-  const r=await fetch(path,Object.assign({headers:{'Content-Type':'application/json'},credentials:'same-origin'},opt||{}));
-  if(!r.ok){let e={};try{e=await r.json();}catch(_){}throw new Error(e.error||('HTTP '+r.status));}
-  return r.json();
+// @why: 講師・生徒の両画面で同一仕様の共通部品（DOM取得/API呼び出し/XSSエスケープ/日時整形/トースト）。
+//   改修を ui/shared/helpers.mjs 1箇所に集めるため、projector が両画面の script ブロックにインライン展開する。
+//   Node のテストからも import できるよう export 付きで書き、projector が export 接頭辞を剥がしてインライン化する。
+// @tags: UI, SHARED, HELPERS, PROJECTOR
+'use strict';
+const $ = (sel) => document.querySelector(sel);
+const $$ = (sel) => document.querySelectorAll(sel);
+
+function esc(s) { return String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+function dt(iso) { return String(iso ?? '').replace('T', ' ').slice(0, 16); }
+function fmt(iso) {
+  try { return new Date(iso).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }); }
+  catch (_) { return iso; }
+}
+
+async function api(path, opt) {
+  // opt が body そのもの（method 等を持たないオブジェクト）なら POST JSON に正規化する
+  let o = opt || {};
+  if (o && !o.method && !o.headers && !o.body) o = { method: 'POST', body: o };
+  const init = Object.assign({ credentials: 'same-origin', headers: { 'Content-Type': 'application/json' } }, o);
+  if (init.body && typeof init.body !== 'string') init.body = JSON.stringify(init.body);
+  const res = await fetch(path, init);
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok) { const msg = 'エラー: ' + (j.error || res.status); if (typeof document !== 'undefined') toast(msg); throw new Error(j.error || ('HTTP ' + res.status)); }
+  return j;
+}
+
+function toast(msg) {
+  const t = document.querySelector('#toast'); if (!t) return;
+  t.textContent = msg; t.style.display = 'block';
+  setTimeout(() => { t.style.display = 'none'; }, 3000);
 }
 
 function show(tab){
@@ -170,8 +190,6 @@ function renderRemain(){
 $('#p60').addEventListener('click',()=>{product='60';$('#p60').setAttribute('aria-pressed','true');$('#p120').setAttribute('aria-pressed','false');renderRemain();});
 $('#p120').addEventListener('click',()=>{product='120';$('#p120').setAttribute('aria-pressed','false');$('#p60').setAttribute('aria-pressed','true');renderRemain();});
 
-function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
-function fmt(iso){try{return new Date(iso).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});}catch(_){return iso;}}
 
 function renderConfirmed(){
   const el=$('#confirmedList');
@@ -262,7 +280,6 @@ async function loadAll(){
 }
 async function loadBookings(){bookingData=await api('/api/me/bookings');renderConfirmed();renderPending();}
 loadAll();
-/* <<< /BLOCK script */
 </script>
 </body>
 </html>
