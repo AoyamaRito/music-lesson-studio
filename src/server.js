@@ -150,9 +150,16 @@ function apiGetState() {
     receipts: inv.receiptIds.map((rid) => state.receipts.byReceipt[rid]).filter(Boolean),
   }));
 
+  // UX: ダッシュボード最上部に「次のレッスン」を大きく出すための1件（未来の最接近の確定枠）
+  // @why: datetime は +09:00 表記・nowIso は UTC (Z) のため文字列比較不可（dailyPending 同様）。epoch で比較する。
+  const nextUpcoming = allConfirmed
+    .filter((r) => new Date(r.datetime).getTime() >= Date.parse(nowIso))
+    .sort((a, b) => (a.datetime < b.datetime ? -1 : 1))[0] || null;
+  if (nextUpcoming) nextUpcoming.studentName = nameOf(nextUpcoming.studentId);
+
   return {
     today, students: master.students.map((s) => ({ ...s })),
-    dashboard: { todayLessons, unconfirmed, notifyTomorrowCount: unconfirmed.length },
+    dashboard: { todayLessons, unconfirmed, notifyTomorrowCount: unconfirmed.length, nextUpcoming },
     pendingApprovals, remaining, invoices,
   };
 }
@@ -370,7 +377,8 @@ async function handleStudentApi(req, res, url, p) {
     if (!s) return sendJson(res, 404, { error: 'NOT_FOUND' });
     const { state } = snapshot();
     const next = Object.values(state.booking.reservations)
-      .filter((r) => r.studentId === sid && r.status === 'CONFIRMED' && r.datetime >= at)
+      // @why: +09:00 の datetime と UTC の at を文字列比較すると日跨ぎで崩れるため epoch 比較に統一。
+      .filter((r) => r.studentId === sid && r.status === 'CONFIRMED' && new Date(r.datetime).getTime() >= Date.parse(at))
       .sort((a, b) => (a.datetime < b.datetime ? -1 : 1))[0] || null;
     return sendJson(res, 200, {
       studentId: sid, displayName: s.name || null,

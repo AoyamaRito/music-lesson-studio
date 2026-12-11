@@ -134,6 +134,14 @@
 
   .empty { color: var(--ink-3); font-size: 14px; background: var(--surface); border: 1px dashed var(--line); border-radius: var(--radius); padding: 28px; text-align: center; }
 
+  /* ---- UX: 次のレッスンカード・行強調 ---- */
+  .next-lesson { display: flex; align-items: center; gap: 20px; flex-wrap: wrap; border-left: 4px solid var(--danger); margin-bottom: 22px; }
+  .next-lesson .what { font-size: 19px; font-weight: 700; }
+  .next-lesson .until { margin-left: auto; text-align: right; font-size: 12px; color: var(--ink-3); }
+  .next-lesson .until .num { font-size: 24px; font-weight: 800; color: var(--danger); display: block; }
+  .row-past td { color: var(--ink-3); }
+  tbody tr.row-next td { background: #f3e9ea; }
+
   @media (max-width: 720px) {
     header, main { padding-left: 14px; padding-right: 14px; }
     .stat { flex: 1 1 100%; }
@@ -219,6 +227,7 @@
 </header>
 <main>
   <section class="tab active" id="tab-dashboard">
+    <div class="card next-lesson" id="next-lesson" hidden></div>
     <h2>本日のレッスン</h2>
     <div class="table-card">
       <table id="today-table"><thead><tr><th>時刻</th><th>生徒</th><th>商品</th><th>状態</th></tr></thead><tbody></tbody></table>
@@ -255,6 +264,7 @@
 
   <section class="tab" id="tab-students">
     <h2>生徒マスタ（PII は画面表示のみ・イベントには刻まない）</h2>
+    <input id="student-search" type="search" placeholder="生徒名・IDで絞り込み…" style="min-height:44px;padding:8px 14px;border:1px solid var(--line);background:#fff;font-family:inherit;min-width:260px;margin-bottom:12px;">
     <div class="table-card">
       <table id="students-table"><thead><tr><th>ID</th><th>氏名</th><th>電話</th><th>プラン</th><th>保護者</th></tr></thead><tbody></tbody></table>
     </div>
@@ -327,11 +337,25 @@ function render() {
   if (nb2) { const n = (S.remaining || []).filter((r) => r.stopped).length; nb2.textContent = n; nb2.hidden = n === 0; }
 
   // ① ダッシュボード
+  const nl = $('#next-lesson'), nu = S.dashboard.nextUpcoming;
+  const nowMs = Date.now();
+  if (nl && nu) {
+    const diff = new Date(nu.datetime) - nowMs;
+    const d = Math.floor(diff / 86400000), h = Math.floor(diff % 86400000 / 3600000), m = Math.floor(diff % 3600000 / 60000);
+    const until = d > 0 ? `${d}日 ${h}時間` : h > 0 ? `${h}時間 ${m}分` : `${m}分`;
+    nl.hidden = false;
+    nl.innerHTML = `<div><div class="when">NEXT LESSON</div><div class="what">${esc(nu.studentName)} さん・${nu.minutes}分</div></div>
+      <div class="muted">${dt(nu.datetime)}〜</div>
+      <div class="until">あと<span class="num">${until}</span></div>`;
+  } else if (nl) { nl.hidden = true; }
+
   const tb1 = $('#today-table tbody'); tb1.innerHTML = '';
   if (!S.dashboard.todayLessons.length) tb1.innerHTML = '<tr><td colspan="4" class="muted">本日のレッスンはありません</td></tr>';
   for (const l of S.dashboard.todayLessons) {
+    const past = new Date(l.datetime).getTime() < nowMs;
+    const isNext = !past && l === S.dashboard.todayLessons.find((x) => new Date(x.datetime).getTime() >= nowMs);
     tb1.insertAdjacentHTML('beforeend',
-      `<tr><td>${l.datetime.slice(11, 16)}</td><td>${esc(l.studentName)}</td><td>${l.minutes}分</td>
+      `<tr class="${past ? 'row-past' : isNext ? 'row-next' : ''}"><td>${l.datetime.slice(11, 16)}</td><td>${esc(l.studentName)}</td><td>${l.minutes}分</td>
        <td><span class="chip confirmed">確定</span></td></tr>`);
   }
   const un = S.dashboard.unconfirmed;
@@ -407,11 +431,16 @@ function render() {
     </div>`);
   }
 
-  // ⑤ 生徒マスタ
+  // ⑤ 生徒マスタ（検索フィルタ）
   const tb5 = $('#students-table tbody'); tb5.innerHTML = '';
-  for (const s of S.students) {
+  const q = ($('#student-search') ? $('#student-search').value : '').trim().toLowerCase();
+  const filtered = S.students.filter((s) =>
+    !q || String(s.name || '').toLowerCase().includes(q) || String(s.studentId || '').toLowerCase().includes(q));
+  if (!filtered.length) tb5.innerHTML = '<tr><td colspan="5" class="muted">該当する生徒はいません</td></tr>';
+  for (const s of filtered) {
+    const tel = String(s.phone || '').replace(/[^\d]/g, '');
     tb5.insertAdjacentHTML('beforeend',
-      `<tr><td>${s.studentId}</td><td>${esc(s.name)}</td><td>${esc(s.phone)}</td><td>${esc(s.plan)}</td><td>${esc(s.guardian || '—')}</td></tr>`);
+      `<tr><td>${s.studentId}</td><td>${esc(s.name)}</td><td>${tel ? `<a href="tel:${esc(tel)}" style="color:var(--danger);text-decoration:none;">${esc(s.phone)}</a>` : esc(s.phone)}</td><td>${esc(s.plan)}</td><td>${esc(s.guardian || '—')}</td></tr>`);
   }
 }
 
@@ -423,6 +452,9 @@ $$('nav button').forEach((b) => b.addEventListener('click', () => {
 }));
 
 $('#confirm-all').addEventListener('click', async () => {
+  // @why: 「すべて実施」は1回押すと取り消せない['<{q12}]破壊的操作のため、押し間違いを1つ前の画面で防ぐ。
+  const n = Number($('#unconfirmed-count').textContent) || 0;
+  if (!confirm(`終了済みのレッスン ${n} 件を「実施済み」にします。よろしいですか？`)) return;
   const r = await api('/api/teacher/confirm-all', {});
   toast(`${r.executed} 件を実施済みにしました`); refresh();
 });
@@ -430,6 +462,8 @@ $('#confirm-all').addEventListener('click', async () => {
 document.addEventListener('click', async (e) => {
   const b = e.target.closest('button[data-act]');
   if (!b) return;
+  if (b.disabled) return;
+  b.disabled = true; // 二重押し防止（refresh 後の再描画で自然に解除）
   const act = b.dataset.act;
   if (act === 'approve') {
     const cids = [...$$(`#tab-approvals .cand`)].filter((c) => c.checked).map((c) => c.dataset.cid);
@@ -437,6 +471,7 @@ document.addEventListener('click', async (e) => {
     toast(`承認しました: ${r.confirmed.join(', ')}`); refresh();
   } else if (act === 'reject') {
     const cids = [...$$(`#tab-approvals .cand`)].filter((c) => c.checked).map((c) => c.dataset.cid);
+    if (cids.length && !confirm(`チェックした ${cids.length} 件の候補を卻下します（消化されません）。よろしいですか？`)) { b.disabled = false; return; }
     await api('/api/teacher/reject', { submissionId: b.dataset.sub, candidateIds: cids });
     toast('卻下しました（消化なし）'); refresh();
   } else if (act === 'pay') {
@@ -457,6 +492,7 @@ $('#form-invoice').addEventListener('submit', async (e) => {
 });
 
 refresh(); setupAuto();
+const ss = $('#student-search'); if (ss) ss.addEventListener('input', () => render());
 </script>
 </body>
 </html>

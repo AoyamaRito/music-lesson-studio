@@ -430,9 +430,13 @@ function pendingClosures(state) {
 }
 
 /** 日次バッチ対象: 終了時刻を過ぎた CONFIRMED（未確認）。自動実施はしない（// Q-12） */
+// @why: r.datetime は +09:00、nowIso は UTC (Z) のISO文字列。文字列比較だとタイムゾーン混在時に
+//   並びが崩れ、JST 日跨ぎ直後（UTC 00:00〜08:59 過ぎる前）に「終了済み未確認」が取りこぼされる。
+//   Date.parse で epoch 比較に統一する。
 function dailyPending(state, nowIso) {
+  const nowMs = Date.parse(nowIso);
   return Object.values(state.reservations).filter(
-    (r) => r.status === 'CONFIRMED' && r.datetime < nowIso && !r.attendance
+    (r) => r.status === 'CONFIRMED' && new Date(r.datetime).getTime() < nowMs && !r.attendance
   );
 }
 // <<< /BLOCK views
