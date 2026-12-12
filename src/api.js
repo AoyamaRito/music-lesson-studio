@@ -8,7 +8,7 @@
 
 const { EVENT_TYPES } = require('./events/schema');
 const { newEventId } = require('./events/store');
-const { projectBooking, chooseTicket, freeCancelDeadline, dailyPending } = require('./projections/booking');
+const { projectBooking, chooseTicket, freeCancelDeadline, dailyPending, jstDate } = require('./projections/booking');
 const { projectRemaining } = require('./projections/remaining');
 const { projectInvoicing, projectReceipts } = require('./projections/invoicing');
 
@@ -380,6 +380,113 @@ function issueReceipt(store, p, { at, actor } = {}) {
 }
 // <<< /BLOCK teacherCommands
 
+// ============================================================================
+// 固定枠MAP・振替候補（設計方針02・03）
+// ============================================================================
+
+// >>> BLOCK scheduleAssist type=function
+/**
+ * 生徒のNG登録（自分の都合の悪い日時）。振替候補から外す目印。
+ * @param p { studentId, datetime: 'YYYY-MM-DDTHH:MM:00+09:00' }
+ */
+function setStudentNg(store, p, { at, actor } = {}) {
+  reqStr(p, 'studentId', '生徒ID');
+  if (!iso(p.datetime)) throw new ApiError('INVALID_INPUT', 'datetime は ISO8601 であること');
+  return commit(store, draft(EVENT_TYPES.STUDENT_NG_SET, {
+    studentId: p.studentId, datetime: p.datetime,
+  }, { at, actor: actor || p.studentId, reason: '生徒NG登録', key: `studentNg:${p.studentId}:${p.datetime}` }));
+}
+
+/** 生徒NG解除 */
+function clearStudentNg(store, p, { at, actor } = {}) {
+  reqStr(p, 'studentId', '生徒ID');
+  if (!iso(p.datetime)) throw new ApiError('INVALID_INPUT', 'datetime は ISO8601 であること');
+  return commit(store, draft(EVENT_TYPES.STUDENT_NG_CLEARED, {
+    studentId: p.studentId, datetime: p.datetime,
+  }, { at, actor: actor || p.studentId, reason: '生徒NG解除', key: `studentNgClear:${p.studentId}:${p.datetime}` }));
+}
+
+/**
+ * 講師の枠状態設定（受入可=open / 未開放・空き=closed / NG=ng）。
+ * 予約済み枠は変更しない（画面・APIとも保護）。
+ * @param p { slotKey: 'YYYY-MM-DDTHH:MM', status: 'open'|'closed'|'ng' }（既存の slotKeyOf 形式に統一）
+ */
+function setSlotAvailability(store, p, { at, actor } = {}) {
+  reqStr(p, 'slotKey', '枠キー');
+  if (!['open', 'closed', 'ng'].includes(p.status)) throw new ApiError('INVALID_INPUT', "status は 'open'|'closed'|'ng'");
+  const { booking } = buildView(store);
+  // 予約済み枠は保護（設計: 予約済みの枠は保護します）
+  if (booking.slots[p.slotKey]) throw new ApiError('SLOT_CONFLICT', '予約済みの枠は変更できません');
+  return commit(store, draft(EVENT_TYPES.SLOT_AVAILABILITY_SET, {
+    slotKey: p.slotKey, status: p.status,
+  }, { at, actor: actor || 'teacher', reason: '枠状態設定', key: `slotAvail:${p.slotKey}` }));
+}
+
+/**
+ * 振替候補の提案（設計方針03）。
+ * - 先生の授業がある日の「授業に隣接・重なる開始時刻」を候補にする（授業の間が埋まる時間から案内）。
+ * - 双方NGを除外: 講師の枠状態が ng/closed の枠、生徒自身のNGを除外。
+ * - 受講期限（消化される回数券の期限）が近いほど優先度を上げて返す（希望重複時の優先基準）。
+ * @returns {{ ok, reservationId, candidates: [{ datetime, gapFill, ticketExpiresAt, slotKey }] }}
+ */
+function suggestChangeCandidates(store, p, { at } = {}) {
+  reqStr(p, 'reservationId', '予約ID');
+  if (at && !iso(at)) throw new ApiError('INVALID_INPUT', '実行時刻が不正');
+  const { booking } = buildView(store);
+  const r = booking.reservations[p.reservationId];
+  if (!r) throw new ApiError('NOT_FOUND', '予約が存在しない');
+  if (r.status !== 'CONFIRMED') throw new ApiError('NOT_CHANGEABLE', `確定済み予約のみ変更可（現在: ${r.status}）`);
+  const dur = r.minutes * 60 * 1000;
+
+  // 授業がある日ごとに確定授業を集める
+  const byDate = {};
+  for (const o of Object.values(booking.reservations)) {
+    if (o.status !== 'CONFIRMED') continue;
+    const d = jstDate(o.datetime);
+    (byDate[d] ||= []).push(o);
+  }
+
+  const nowMs = at ? Date.parse(at) : Date.now();
+  const out = [];
+  for (const [date, lessons] of Object.entries(byDate)) {
+    const times = lessons.map((l) => Date.parse(l.datetime)).sort((a, b) => a - b);
+    // 授業の間が埋まる開始時刻 = 既存授業の開始・直前・直後
+    const starts = new Set();
+    for (const t of times) {
+      starts.add(t);
+      starts.add(t + dur);
+      starts.add(t - dur);
+    }
+    for (const start of [...starts].sort((a, b) => a - b)) {
+      if (start < nowMs) continue; // 過去は候補外
+      const jstIsoStart = new Date(start + 9 * 3600 * 1000).toISOString().slice(0, 19) + '+09:00';
+      const time = jstIsoStart.slice(11, 16);
+      const slotKey = `${jstIsoStart.slice(0, 10)}T${time}`; // slotKeyOf と同じ形式
+      if (booking.slots[slotKey]) continue;                       // 既に確保済み
+      const avail = booking.slotAvailability[slotKey];
+      if (avail === 'ng' || avail === 'closed') continue;         // 講師NG・未開放は除外
+      if (booking.studentNg[`${r.studentId}|${jstIsoStart}`]) continue; // 生徒のNGは除外
+      // 消化される券の期限（受講期限が近い人を優先、の基準値）
+      const t = booking.ticketList.find((x) => x.grantId === r.ticketGrantId);
+      out.push({
+        datetime: jstIsoStart,
+        gapFill: true,
+        ticketExpiresAt: t && t.expiresAt ? t.expiresAt : null,
+        slotKey,
+      });
+    }
+  }
+  // 受講期限の近い順 → 日時順
+  out.sort((a, b) => {
+    const ax = a.ticketExpiresAt || '9999-12-31';
+    const bx = b.ticketExpiresAt || '9999-12-31';
+    if (ax !== bx) return ax < bx ? -1 : 1;
+    return a.datetime < b.datetime ? -1 : 1;
+  });
+  return { ok: true, reservationId: r.reservationId, candidates: out.slice(0, 20) };
+}
+// <<< /BLOCK scheduleAssist
+
 // >>> BLOCK footer type=footer
 module.exports = {
   ApiError,
@@ -387,7 +494,9 @@ module.exports = {
   buildView,
   // 生徒
   getRemaining, getMyReservations, getMyInvoices, submitReservation, withdrawCandidate, requestChange, cancelReservation,
+  setStudentNg, clearStudentNg, suggestChangeCandidates,
   // 先生
   approveSubmission, confirmReservation, confirmChange, dailyExecuteAll, recordPayment, issueReceipt,
+  setSlotAvailability,
 };
 // <<< /BLOCK footer

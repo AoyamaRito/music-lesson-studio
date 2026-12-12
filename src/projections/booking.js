@@ -93,6 +93,8 @@ function projectBooking(events) {
     generatedSlots: {},  // slotKey -> 1（固定枠生成の冪等集合）
     touchedSlots: {},    // 取消・振替等で手が付いた枠（再生成の復活防止）
     closures: {},        // closureId -> { date, affected:[reservationId], handled:[reservationId] }
+    slotAvailability: {}, // slotKey('YYYY-MM-DDTHH:MM') -> 'open'(受入可) | 'closed'(未開放・空き) | 'ng'(講師NG)
+    studentNg: {},       // `${studentId}|${datetime}` -> 1（生徒のNG。振替候補から外す）
     carryovers: [],      // EXPIRY_CARRYOVER_ISSUED の記録
     lost: [],            // EXPIRY_LOST の記録
     notifications: [],   // 通知記録（到達・開封は遷移条件に含めない）
@@ -322,6 +324,20 @@ function projectBooking(events) {
         const t = state.tickets.get(p.grantId);
         if (t) t.state = 'lost';
         state.lost.push({ grantId: p.grantId, reason: p.lostReason });
+        break;
+      }
+
+      // --- 固定枠MAP・振替候補（設計方針02・03） ---
+      case EVENT_TYPES.SLOT_AVAILABILITY_SET: {
+        if (p.status === 'ng' || p.status === 'closed' || p.status === 'open') state.slotAvailability[p.slotKey] = p.status;
+        break;
+      }
+      case EVENT_TYPES.STUDENT_NG_SET: {
+        state.studentNg[`${p.studentId}|${p.datetime}`] = 1;
+        break;
+      }
+      case EVENT_TYPES.STUDENT_NG_CLEARED: {
+        delete state.studentNg[`${p.studentId}|${p.datetime}`];
         break;
       }
 

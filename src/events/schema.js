@@ -69,6 +69,10 @@ const EVENT_TYPES = {
   CLOSURE_REGISTERED: 'CLOSURE_REGISTERED',                 // 休業日登録
   CLOSURE_HANDLED: 'CLOSURE_HANDLED',                       // 休業影響分の選択一括処理
   SLOT_GENERATED: 'SLOT_GENERATED',                         // 固定枠生成（冪等キー付き）
+  // --- 固定枠MAP・振替候補（設計方針02・03） ---
+  SLOT_AVAILABILITY_SET: 'SLOT_AVAILABILITY_SET',           // 講師の枠状態（open=受入可 / closed=未開放・空き / ng=NG）
+  STUDENT_NG_SET: 'STUDENT_NG_SET',                         // 生徒のNG（自分の都合の悪い日時。振替候補から外す目印）
+  STUDENT_NG_CLEARED: 'STUDENT_NG_CLEARED',                 // 生徒NGの解除
   EXPIRY_CARRYOVER_ISSUED: 'EXPIRY_CARRYOVER_ISSUED',       // 繰越発行（上限チェック付）
   EXPIRY_LOST: 'EXPIRY_LOST',                               // 失効（期限切れ/上限超過）
 
@@ -128,6 +132,9 @@ const REQUIRED_PAYLOAD = {
   [EVENT_TYPES.CLOSURE_REGISTERED]: { closureId: 'string', date: 'string' },
   [EVENT_TYPES.CLOSURE_HANDLED]:    { closureId: 'string', reservationId: 'string', makeUpReservationId: 'string' },
   [EVENT_TYPES.SLOT_GENERATED]: { studentId: 'string', date: 'string', time: 'string', monthNth: 'number' },
+  [EVENT_TYPES.SLOT_AVAILABILITY_SET]: { status: 'string' }, // slotKey（date|time）は payload
+  [EVENT_TYPES.STUDENT_NG_SET]: { studentId: 'string', datetime: 'string' },
+  [EVENT_TYPES.STUDENT_NG_CLEARED]: { studentId: 'string', datetime: 'string' },
   [EVENT_TYPES.EXPIRY_CARRYOVER_ISSUED]: { studentId: 'string', minutes: 'number', carryOverId: 'string', grantId: 'string' },
   [EVENT_TYPES.EXPIRY_LOST]: { studentId: 'string', grantId: 'string', lostReason: 'string' },
   // --- 通知系（個人情報は recipientId 参照のみ。アドレス等は書かない） ---

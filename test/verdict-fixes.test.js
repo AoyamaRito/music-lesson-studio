@@ -102,3 +102,82 @@ test('穴#5 getMyReservations: undefined は INVALID_INPUT・空文字は空配�
 });
 
 // <<< /BLOCK footer
+// ============================================================================
+// 設計方針02・03: 固定枠MAP・振替候補
+// ============================================================================
+const NG = '2025-06-11T16:00:00+09:00';
+
+test('設計03: 講師の枠状態（open/closed/ng）を設定・投影できる', () => {
+  const store = tmpStore(); seed(store);
+  api.submitReservation(store, { studentId: 's1', submissionId: 'sub1', candidateDatetimes: [LESSON], hopeCount: 1 }, { at });
+  api.approveSubmission(store, { submissionId: 'sub1', approvedCandidateIds: ['sub1-c1'] }, { at });
+  api.confirmReservation(store, { studentId: 's1', reservationId: 'r1', minutes: 60, datetime: LESSON, slotKey: '2025-06-10T16:00' }, { at });
+  api.setSlotAvailability(store, { slotKey: '2025-06-11T16:00', status: 'ng' }, { at });
+  api.setSlotAvailability(store, { slotKey: '2025-06-11T17:00', status: 'open' }, { at });
+  const v = api.buildView(store).booking;
+  assert.equal(v.slotAvailability['2025-06-11T16:00'], 'ng');
+  assert.equal(v.slotAvailability['2025-06-11T17:00'], 'open');
+  // 予約済み枠は保護（slotKey 付きで確定した予約）
+  assert.throws(
+    () => api.setSlotAvailability(store, { slotKey: '2025-06-10T16:00', status: 'ng' }, { at }),
+    (e) => e.code === 'SLOT_CONFLICT'
+  );
+});
+
+test('設計03: 生徒のNG登録・解除ができ、解除後は候補に復帰する', () => {
+  const store = tmpStore(); seed(store); confirmed(store);
+  api.setStudentNg(store, { studentId: 's1', datetime: NG }, { at });
+  let v = api.buildView(store).booking;
+  assert.equal(v.studentNg[`s1|${NG}`], 1);
+  api.clearStudentNg(store, { studentId: 's1', datetime: NG }, { at });
+  v = api.buildView(store).booking;
+  assert.ok(!v.studentNg[`s1|${NG}`]);
+});
+
+test('設計03: 振替候補 — 先生の授業の間が埋まる時間から案内し、講師NG・生徒NG・既存枠を除外する', () => {
+  const store = tmpStore(); seed(store); confirmed(store, 'r1'); // s1: 6/10 16:00
+  // 同日に別生徒の授業を追加（s2 は別途シードが必要だが、s1 の第二予約でも先生の授業日になる）
+  seq++;
+  store.append({ eventId: `fx${seq}-g`, type: EVENT_TYPES.GRANT, occurredAt: at, actor: 'system', reason: '付与', payload: { studentId: 's1', minutes: 60, grantId: `g3-${seq}`, feeBasisId: 'FB1', expiresAt: '2099-12-31' } });
+  api.submitReservation(store, { studentId: 's1', submissionId: 'sub3', candidateDatetimes: ['2025-06-10T18:00:00+09:00'], hopeCount: 1 }, { at });
+  api.approveSubmission(store, { submissionId: 'sub3', approvedCandidateIds: ['sub3-c1'] }, { at });
+  api.confirmReservation(store, { studentId: 's1', reservationId: 'r3', minutes: 60, datetime: '2025-06-10T18:00:00+09:00', slotKey: '2025-06-10T18:00' }, { at });
+  // s1 の第二の券で r2 も確定（6/11 16:00）→ これを変更したい
+  seq++;
+  store.append({ eventId: `fx${seq}-g`, type: EVENT_TYPES.GRANT, occurredAt: at, actor: 'system', reason: '付与', payload: { studentId: 's1', minutes: 60, grantId: `g4-${seq}`, feeBasisId: 'FB1', expiresAt: '2099-12-31' } });
+  api.submitReservation(store, { studentId: 's1', submissionId: 'sub4', candidateDatetimes: [NG], hopeCount: 1 }, { at });
+  api.approveSubmission(store, { submissionId: 'sub4', approvedCandidateIds: ['sub4-c1'] }, { at });
+  api.confirmReservation(store, { studentId: 's1', reservationId: 'r2', minutes: 60, datetime: NG, slotKey: '2025-06-11T16:00' }, { at });
+
+  // r2（6/11 16:00）の変更候補: 授業日は 6/10・6/11。6/10 の 17:00（16:00の直後）や 15:00（直前）が候補になる
+  const sug = api.suggestChangeCandidates(store, { reservationId: 'r2' }, { at: '2025-06-06T09:00:00+09:00' });
+  assert.equal(sug.ok, true);
+  const times = sug.candidates.map((c) => c.datetime);
+  assert.ok(times.includes('2025-06-10T17:00:00+09:00'), '授業直後が候補に含まれる: ' + times);
+  assert.ok(!times.includes(NG), '元予約枠（確保済み）は候補外');
+  // 生徒NGの除外
+  api.setStudentNg(store, { studentId: 's1', datetime: '2025-06-10T17:00:00+09:00' }, { at });
+  const sug2 = api.suggestChangeCandidates(store, { reservationId: 'r2' }, { at: '2025-06-06T09:00:00+09:00' });
+  assert.ok(!sug2.candidates.some((c) => c.datetime === '2025-06-10T17:00:00+09:00'), '生徒NGは除外される');
+  // 講師NGの除外
+  api.clearStudentNg(store, { studentId: 's1', datetime: '2025-06-10T17:00:00+09:00' }, { at });
+  api.setSlotAvailability(store, { slotKey: '2025-06-10T17:00', status: 'ng' }, { at });
+  const sug3 = api.suggestChangeCandidates(store, { reservationId: 'r2' }, { at: '2025-06-06T09:00:00+09:00' });
+  assert.ok(!sug3.candidates.some((c) => c.datetime === '2025-06-10T17:00:00+09:00'), '講師NGは除外される');
+});
+
+test('設計03: 振替候補 — 受講期限の近い券ほど優先的に並ぶ', () => {
+  const store = tmpStore(); seed(store); confirmed(store, 'r1');
+  // r1 の券の期限を「遠い」にする（seed の期限は 2099）。期限付き短い券で別予約を作って比較
+  seq++;
+  store.append({ eventId: `fx${seq}-g`, type: EVENT_TYPES.GRANT, occurredAt: at, actor: 'system', reason: '付与', payload: { studentId: 's1', minutes: 60, grantId: `g5-${seq}`, feeBasisId: 'FB1', expiresAt: '2025-06-30' } });
+  api.submitReservation(store, { studentId: 's1', submissionId: 'sub5', candidateDatetimes: [NG], hopeCount: 1 }, { at });
+  api.approveSubmission(store, { submissionId: 'sub5', approvedCandidateIds: ['sub5-c1'] }, { at });
+  api.confirmReservation(store, { studentId: 's1', reservationId: 'r2', minutes: 60, datetime: NG, slotKey: '2025-06-11T16:00' }, { at });
+  const sug = api.suggestChangeCandidates(store, { reservationId: 'r2' }, { at: '2025-06-06T09:00:00+09:00' });
+  // r2 の券は期限 2025-06-30 → ticketExpiresAt が先頭に伝わる
+  assert.equal(sug.candidates[0].ticketExpiresAt, '2025-06-30');
+  // r1（期限 2099 = 事実上なし）より候補順位の基準になる
+  const sug1 = api.suggestChangeCandidates(store, { reservationId: 'r1' }, { at: '2025-06-06T09:00:00+09:00' });
+  assert.ok(sug1.candidates.every((c) => c.ticketExpiresAt === '2099-12-31' || c.ticketExpiresAt === null));
+});

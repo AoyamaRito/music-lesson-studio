@@ -161,6 +161,10 @@ function apiGetState() {
     today, students: master.students.map((s) => ({ ...s })),
     dashboard: { todayLessons, unconfirmed, notifyTomorrowCount: unconfirmed.length, nextUpcoming },
     pendingApprovals, remaining, invoices,
+    // 固定枠MAP用（設計方針02）: 全予約（生徒名付き）と講師の枠状態
+    reservations: allConfirmed.map((r) => ({ reservationId: r.reservationId, studentId: r.studentId, studentName: nameOf(r.studentId), datetime: r.datetime, minutes: r.minutes, status: r.status })),
+    slotAvailability: state.booking.slotAvailability || {},
+    studentNg: Object.keys(state.booking.studentNg || {}).map((k) => { const [studentId, datetime] = k.split('|'); return { studentId, datetime }; }),
   };
 }
 // <<< /BLOCK apiGetState
@@ -350,6 +354,7 @@ async function handle(req, res) {
         '/api/teacher/invoice': apiInvoice,
         '/api/teacher/payment': apiPayment,
         '/api/teacher/receipt': apiReceipt,
+        '/api/teacher/slot-availability': (b) => { const { store: st2 } = snapshot(); return api.setSlotAvailability(st2, { slotKey: b.slotKey, status: b.status }, { at: new Date().toISOString() }); },
       };
       const fn = map[p];
       if (fn) {
@@ -432,6 +437,36 @@ async function handleStudentApi(req, res, url, p) {
       studentId: sid, submissionId: decodeURIComponent(mWithdraw[1]), candidateId: decodeURIComponent(mWithdraw[2]),
     }, { at });
     return sendJson(res, 200, { ok: true });
+  }
+  // 振替候補の提案（設計方針03: 先生の授業の間が埋まる時間から案内・双方NG除外・受講期限順）
+  if (req.method === 'GET' && p === '/api/me/change-candidates') {
+    const rid = url.searchParams.get('reservationId');
+    if (!rid) return sendJson(res, 400, { error: 'INVALID_INPUT' });
+    try {
+      const sug = api.suggestChangeCandidates(store, { reservationId: rid }, { at });
+      return sendJson(res, 200, sug);
+    } catch (e) {
+      return sendJson(res, e.code === 'NOT_FOUND' ? 404 : 400, { error: e.code || 'INVALID_INPUT', message: e.message });
+    }
+  }
+  // 自分のNG一覧
+  if (req.method === 'GET' && p === '/api/me/ng') {
+    const { state } = snapshot();
+    const ng = Object.keys(state.booking.studentNg || {})
+      .map((k) => { const [studentId, datetime] = k.split('|'); return { studentId, datetime }; })
+      .filter((n) => n.studentId === sid);
+    return sendJson(res, 200, { ng });
+  }
+  // 生徒のNG登録・解除（振替候補から外す目印）
+  if (req.method === 'POST' && p === '/api/me/ng') {
+    if (!body.datetime) return sendJson(res, 400, { error: 'INVALID_INPUT' });
+    api.setStudentNg(store, { studentId: sid, datetime: body.datetime }, { at });
+    return sendJson(res, 200, { ok: true, datetime: body.datetime, status: 'NG_SET' });
+  }
+  if (req.method === 'DELETE' && p === '/api/me/ng') {
+    if (!body.datetime) return sendJson(res, 400, { error: 'INVALID_INPUT' });
+    api.clearStudentNg(store, { studentId: sid, datetime: body.datetime }, { at });
+    return sendJson(res, 200, { ok: true, datetime: body.datetime, status: 'NG_CLEARED' });
   }
   if (req.method === 'POST' && p === '/api/me/push-subscribe') {
     // Q-xx: 購読の永続化は未実装（通知基盤と共に実装）。検証のみで受理を返す仮実装。
