@@ -209,6 +209,8 @@ function apiApprove(body) {
     }, 'teacher', '承認による確定'));
     confirmed.push(rid);
   }
+  notifyStudent(store, 'RESERVATION_CONFIRMED', sub.studentId,
+    `レッスンが確定しました: ${confirmed.length}件（${minutes}分）`);
   return { approved: ids, confirmed };
 }
 
@@ -245,6 +247,46 @@ function apiChange(body) {
   }, 'teacher', '変更先の確定（同一 changeId）'));
   return { changeId, oldReservationId: r.reservationId, newReservationId: newRid };
 }
+
+// ---------- 通知（Web Push 実送信） ----------
+
+// >>> BLOCK notifyPush type=function
+// @why: 第2層プッシュは 0 円・速報。dispatcher を経由せず直接 pusher を叩き、結果を
+//       NOTIFICATION_QUEUED/SENT/FAILED イベントとして自分で記録する
+//       （mailer 未実装のため dispatcher 経由だと mail 層の FAILED 再試行がノイズになる）。
+//       通知は fire-and-forget: 失敗しても API 応答を遅らせない・予約等の状態に触れない。
+const { createPusher } = require('./notifications/pusher');
+
+function notifyStudent(store, kind, recipientId, text, { at } = {}) {
+  try {
+    const notificationId = `NTF-${newEventId()}`;
+    store.append({
+      eventId: notificationId + '-q',
+      type: EVENT_TYPES.NOTIFICATION_QUEUED,
+      occurredAt: at || new Date().toISOString(),
+      actor: 'system',
+      reason: `通知キューイング: kind=${kind}`,
+      idempotencyKey: `notify:${notificationId}`,
+      payload: { notificationId, kind, recipientId, layers: ['push'] },
+    });
+    const pusher = createPusher(dataDir());
+    pusher({ recipientId, title: 'Music Lesson Studio', body: text, url: '/student' })
+      .then((r) => {
+        store.append({
+          eventId: newEventId(),
+          type: r.failed === 0 ? EVENT_TYPES.NOTIFICATION_SENT : EVENT_TYPES.NOTIFICATION_FAILED,
+          occurredAt: new Date().toISOString(),
+          actor: 'system',
+          reason: r.failed === 0 ? 'プッシュ送信成功' : 'プッシュ送信失敗（記録のみ）',
+          idempotencyKey: `notify:${notificationId}:push:${r.failed === 0 ? 'sent' : 'failed'}`,
+          payload: { notificationId, layer: 'push', sent: r.sent, failed: r.failed },
+        });
+      })
+      .catch(() => { /* ネットワーク層の失敗は次回通知時に自然に再試行される */ });
+    return notificationId;
+  } catch { return null; }
+}
+// <<< /BLOCK notifyPush
 
 /** POST /api/teacher/invoice {studentId, month, amount} */
 function apiInvoice(body) {
