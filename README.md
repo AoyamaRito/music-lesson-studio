@@ -27,6 +27,14 @@
   ```
 - チップ経由のテスト: `test/micros.test.mjs`（既存直接投影との等価性も検証）
 
+## 検収の型（2026-12-12 確立）
+新規機能の受け入れ・大改修の前後・仕様書改訂時に、次の3方向で挟む（毎回ではなく節目で）:
+1. **レッドチーム攻撃**（否定目線）— dark_heros 6体が仕様を読んで攻撃を実証。見つかった穴は回帰テスト化
+2. **別実装との等価性照合** — 同じ仕様を既存JS非依存で書き直し、ランダムイベント列で突き合わせる（lab/chips2、別リポ: chips-equivalence-testbed）
+3. **先入観のない受け入れテスト**（肯定目線）— 仕様書だけを読んだ別エージェントがテストを書く（test/acceptance-from-spec.test.js）。fail より「AMBIGUOUS（仕様の曖昧さ）」と「テストから到達不能な観測点」の回収が価値
+
+判断待ち項目は notes/OPEN-QUESTIONS.md に集約。
+
 ## 起動
 ```
 node src/server.js   # http://localhost:8787/teacher /student
