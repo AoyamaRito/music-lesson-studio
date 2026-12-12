@@ -1,0 +1,5 @@
+// 2度目の実装（テストベッド）配線: イベント検証なしの生イベント → 3投影の並列ファンアウト
+// @why: 既存 wires/studio.wires と同じ形にして、框架（配線・FLT・結果取り出し）の互換性を同じ土台で試す。
+w_in: m_reservations.in_list_events <- req.EVENTS ; m_availability.in_list_events <- req.EVENTS ; m_tickets.in_list_events <- req.EVENTS
+>w_in w_out: res.reservations <- m_reservations.out_obj_state ; res.availability <- m_availability.out_obj_state ; res.tickets <- m_tickets.out_obj_tickets ; res.stage = "completed"
+w_flt: m_reservations.in_FLT <- req.FLT ; m_availability.in_FLT <- req.FLT ; m_tickets.in_FLT <- req.FLT
