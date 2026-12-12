@@ -1,3 +1,4 @@
+// >>> BLOCK header type=header
 'use strict';
 // テスト: 先生（講師）画面サーバ — 起動・API・イベント記録（PII はイベントに刻まない）
 const test = require('node:test');
@@ -8,10 +9,14 @@ const os = require('node:os');
 const { createServer } = require('../src/server');
 const { EventStore } = require('../src/events/store');
 
+// <<< /BLOCK header
+// >>> BLOCK tmpData type=function
 function tmpData() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'ms-teacher-'));
 }
+// <<< /BLOCK tmpData
 
+// >>> BLOCK withServer type=function
 async function withServer(fn) {
   const dataDir = tmpData();
   const prev = process.env.MusicStudio_DATA;
@@ -24,6 +29,8 @@ async function withServer(fn) {
     if (prev === undefined) delete process.env.MusicStudio_DATA; else process.env.MusicStudio_DATA = prev;
   }
 }
+// <<< /BLOCK withServer
+// >>> BLOCK section_4 type=module
 
 test('GET /teacher でHTMLが200・/ も同一HTMLを返す', async () => {
   await withServer(async (base) => {
@@ -52,14 +59,19 @@ test('GET /api/teacher/state が5画面データを返す（ダッシュボー�
 
 test('POST confirm-all で未確認が一括実施されイベントに刻まれる', async () => {
   await withServer(async (base, dataDir) => {
+    // 期待件数は実行時刻に依存する（シードの「今日17:00」レッスンが終了済みかは時計次第）。
+    // 事前にサーバの未確認一覧から件数を取り、その件数が一括実施されることを検証する。
+    const before = await (await fetch(`${base}/api/teacher/state`)).json();
+    const expected = before.dashboard.unconfirmed.length;
+    assert.ok(expected >= 1);
     const r1 = await fetch(`${base}/api/teacher/confirm-all`, { method: 'POST', body: '{}' });
     assert.equal(r1.status, 200);
     const out = await r1.json();
-    assert.equal(out.executed, 1);
+    assert.equal(out.executed, expected);
     const store = new EventStore(path.join(dataDir, 'events.jsonl'));
     const executed = store.allEvents().filter((e) => e.type === 'LESSON_EXECUTED');
-    assert.equal(executed.length, 1);
-    assert.equal(executed[0].payload.mode, 'batch');
+    assert.equal(executed.length, expected);
+    for (const e of executed) assert.equal(e.payload.mode, 'batch');
   });
 });
 
@@ -134,7 +146,11 @@ test('GET /api/me/remaining が残数を返す・studentId 未指定は401', asy
 
 test('POST /api/bookings で申請201・GET /api/me/bookings に pending 反映・DELETE で取消', async () => {
   await withServer(async (base) => {
+// <<< /BLOCK section_4
+// >>> BLOCK day type=function
     const day = (n) => new Date(Date.now() + n * 24 * 3600 * 1000).toISOString();
+// <<< /BLOCK day
+// >>> BLOCK footer type=footer
     const post = await fetch(`${base}/api/bookings`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-student-id': 'S2' },
@@ -211,3 +227,5 @@ test('先生ログインゲート: TEACHER_PASSWORD 設定時は /teacher がロ
     }
   });
 });
+
+// <<< /BLOCK footer
