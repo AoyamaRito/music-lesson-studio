@@ -187,14 +187,19 @@ test('拒否: 同一請求の領収書二重発行', () => {
   assert.throws(() => api.issueReceipt(store, { invoiceId: 'inv1', receiptId: 'rc3' }, { at: '2025-06-03T10:00:00+09:00' }), (e) => e.code === 'DUPLICATE_RECEIPT');
 });
 
-test('拒否: eventId 冪等 — 同一 eventId の2回目は無追加で冪等成功', () => {
+test('拒否: eventId 冪等 — 同一 eventId・同一 providerTxId の再送は冪等成功・異なる TxID への流用は拒否', () => {
   const store = tmpStore();
   store.append({ eventId: 'i4', type: EVENT_TYPES.INVOICE, occurredAt: '2025-06-01T09:00:01+09:00', actor: 'system', reason: '月次請求', payload: { studentId: 's1', invoiceId: 'inv4', month: '2025-06', amount: 3000 } });
   const before = store.count;
   api.recordPayment(store, { invoiceId: 'inv4', amount: 1000, providerTxId: 'txA', eventId: 'fixed-event-1' }, { at: '2025-06-02T12:00:00+09:00' });
-  const r2 = api.recordPayment(store, { invoiceId: 'inv4', amount: 2000, providerTxId: 'txB', eventId: 'fixed-event-1' }, { at: '2025-06-02T12:01:00+09:00' });
-  assert.equal(r2.idempotent, true);
+  const r2 = api.recordPayment(store, { invoiceId: 'inv4', amount: 1000, providerTxId: 'txA', eventId: 'fixed-event-1' }, { at: '2025-06-02T12:01:00+09:00' });
+  assert.equal(r2.idempotent, true); // 同一要求の再送は無追加
   assert.equal(store.count, before + 1);
+  // 別 TxID の要求に既存 eventId を流用してはならない（入金の静かな喪失を防ぐ。検収穴#1）
+  assert.throws(
+    () => api.recordPayment(store, { invoiceId: 'inv4', amount: 2000, providerTxId: 'txB', eventId: 'fixed-event-1' }, { at: '2025-06-02T12:02:00+09:00' }),
+    (e) => e.code === 'INVALID_INPUT'
+  );
 });
 // <<< /BLOCK section_reject
 

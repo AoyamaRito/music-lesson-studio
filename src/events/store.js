@@ -20,6 +20,9 @@ class EventStore {
     this._events = [];
     this._byEventId = new Map();
     this._byIdempotencyKey = new Map();
+    // @why: append 毎の mkdirSync は巨大ストアで線形劣化の原因（検収レポート穴#2）。
+    //   ディレクトリ生成は起動時に1回だけ行う。
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
     if (fs.existsSync(filePath)) {
       for (const line of fs.readFileSync(filePath, 'utf8').split('\n')) {
         if (!line.trim()) continue;
@@ -49,7 +52,6 @@ class EventStore {
       throw new Error(`冪等キー重複（二重付与防止）: key=${ev.idempotencyKey} 既存eventId=${first.eventId}`);
     }
     this._index(ev);
-    fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
     fs.appendFileSync(this.filePath, JSON.stringify(ev) + '\n', 'utf8');
     return ev;
   }

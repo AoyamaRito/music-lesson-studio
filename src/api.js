@@ -101,6 +101,9 @@ function getRemaining(store, studentId) {
 
 /** 生徒の確定予約一覧（変更申請中フラグ付き） */
 function getMyReservations(store, studentId) {
+  // @why: 存在しない学生（undefined/null）と空文字を区別する（検収レポート穴#5）。
+  //   undefined は入力ミスなので INVALID_INPUT、空文字は「予約なし」として空配列を返す。
+  if (studentId === undefined || studentId === null) throw new ApiError('INVALID_INPUT', 'studentId は必須');
   const { booking } = buildView(store);
   const list = Object.values(booking.reservations)
     .filter((r) => r.studentId === studentId)
@@ -143,6 +146,11 @@ function submitReservation(store, p, { at, actor, eventId, idempotencyKey } = {}
   for (const dt of p.candidateDatetimes) {
     if (!iso(dt)) throw new ApiError('INVALID_INPUT', `候補日時が不正: ${dt}`);
   }
+  // @why: 重複候補を黙って排除すると、投影上 candidates と hopeCount の整合が崩れる
+  //   （検収レポート穴#4）。重複は入力エラーとして受理しない。
+  if (new Set(p.candidateDatetimes).size !== p.candidateDatetimes.length) {
+    throw new ApiError('INVALID_INPUT', '候補日時の重複は不可');
+  }
   if (!Number.isInteger(p.hopeCount) || p.hopeCount < 1 || p.hopeCount > p.candidateDatetimes.length) {
     throw new ApiError('INVALID_INPUT', 'hopeCount は候補数以内の正整数であること');
   }
@@ -176,6 +184,9 @@ function requestChange(store, p, { at, actor } = {}) {
     throw new ApiError('NO_CANDIDATES', '変更先候補が1件もありません');
   }
   for (const dt of p.candidateDatetimes) if (!iso(dt)) throw new ApiError('INVALID_INPUT', `候補日時が不正: ${dt}`);
+  if (new Set(p.candidateDatetimes).size !== p.candidateDatetimes.length) {
+    throw new ApiError('INVALID_INPUT', '候補日時の重複は不可');
+  }
   const { booking } = buildView(store);
   const r = booking.reservations[p.reservationId];
   if (!r || r.studentId !== p.studentId) throw new ApiError('NOT_FOUND', '予約が存在しない');
@@ -277,6 +288,9 @@ function confirmChange(store, p, { at, actor } = {}) {
   const r = booking.reservations[p.reservationId];
   if (!r) throw new ApiError('NOT_FOUND', '元予約が存在しない');
   if (r.status !== 'CONFIRMED') throw new ApiError('NOT_CHANGEABLE', `確定済み予約のみ変更可（現在: ${r.status}）`);
+  // @why: 変更先に既存予約IDを渡しても黙って冪等成功/実行してはならない（検収レポート穴#3）。
+  //   変更先IDは新規採番が前提。既存なら競合として拒否する。
+  if (booking.reservations[p.newReservationId]) throw new ApiError('SLOT_CONFLICT', `変更先予約IDは既存: ${p.newReservationId}`);
   if (p.newSlotKey && booking.slots[p.newSlotKey]) throw new ApiError('SLOT_CONFLICT', `枠競合: ${p.newSlotKey}`);
   // 対1の解放で元予約の券が戻るため、元予約が券を持っていれば再利用可。持っていなければ新しい空き券が必要。
   const reuse = !!r.ticketGrantId;
@@ -290,12 +304,12 @@ function confirmChange(store, p, { at, actor } = {}) {
   return commit(store, [
     draft(EVENT_TYPES.RESERVATION_CANCELLED, {
       studentId: r.studentId, reservationId: p.reservationId, cancelReason: 'CHANGE',
-    }, { ...common, reason: `変更確定(${p.changeId}) 対1: 元予約解放`, key: `cancel:${p.reservationId}` }),
+    }, { ...common, reason: `変更確定(${p.changeId}) 対1: 元予約解放`, key: `cancel:${p.reservationId}:${p.changeId}` }),
     draft(EVENT_TYPES.RESERVATION_CONFIRMED, {
       studentId: r.studentId, reservationId: p.newReservationId, minutes: r.minutes,
       datetime: p.newDatetime, changeId: p.changeId,
       ...(p.newSlotKey ? { slotKey: p.newSlotKey } : {}),
-    }, { ...common, reason: `変更確定(${p.changeId}) 対2: 変更先確定`, key: `confirm:${p.newReservationId}` }),
+    }, { ...common, reason: `変更確定(${p.changeId}) 対2: 変更先確定`, key: `confirm:${p.newReservationId}:${p.changeId}` }),
   ]);
 }
 
@@ -322,10 +336,18 @@ function recordPayment(store, p, { at, actor } = {}) {
   reqStr(p, 'providerTxId', '決済TxID');
   if (!(typeof p.amount === 'number' && p.amount > 0)) throw new ApiError('INVALID_INPUT', 'amount は正の数');
   // 冪等の早期判定（検証の前に既存要求なら無追加で成功）
+  // @why: 判定は「PAYMENT型かつ同一 providerTxId」に限定する。異型イベントの eventId を
+  //   要求識別子として流用すると、PAYMENT 未記録のまま idempotent:true を返し入金が静かに喪失する
+  //   （検収レポート穴#1）。eventId 重複は store.append が異型重複として fail-loud する。
   for (const e of store.allEvents()) {
-    if ((p.eventId && e.eventId === p.eventId) || (e.type === EVENT_TYPES.PAYMENT && e.payload.providerTxId === p.providerTxId)) {
+    if (e.type === EVENT_TYPES.PAYMENT && e.payload.providerTxId === p.providerTxId) {
       return { ok: true, events: [], idempotent: true };
     }
+  }
+  // eventId は PAYMENT 要求自身の識別子のみに使う（異型イベントへの流用は拒否）
+  if (p.eventId) {
+    const reuse = store.allEvents().find((e) => e.eventId === p.eventId);
+    if (reuse) throw new ApiError('INVALID_INPUT', `eventId は既存イベントと重複（流用不可）: ${p.eventId}`);
   }
   const { invoicing } = buildView(store);
   const inv = invoicing.byInvoice[p.invoiceId];
