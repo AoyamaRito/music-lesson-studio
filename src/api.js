@@ -210,7 +210,9 @@ function cancelReservation(store, p, { at, actor } = {}) {
   if (!r || r.studentId !== p.studentId) throw new ApiError('NOT_FOUND', '予約が存在しない');
   if (r.status !== 'CONFIRMED') throw new ApiError('NOT_CANCELLABLE', `確定済み予約のみ取消可（現在: ${r.status}）`);
   const school = p.reason === 'SCHOOL';
-  const afterDeadline = at > freeCancelDeadline(r.datetime);
+  // @why: ISO 文字列の辞書比較はタイムゾーン表記（Z vs +09:00）で判定が反転するため
+  //   瞬間（epoch ms）で比較する（レッドチーム指摘: UTC 取消時刻で無料取消が成立する穴）。
+  const afterDeadline = Date.parse(at) > Date.parse(freeCancelDeadline(r.datetime));
   if (afterDeadline && !school) {
     // 締切17時超 → 無料取消不可。1回消化の取消イベント
     return commit(store, draft(EVENT_TYPES.RESERVATION_CANCELLED_FEE, {
@@ -261,6 +263,15 @@ function confirmReservation(store, p, { at, actor } = {}) {
   const { booking } = buildView(store);
   if (booking.reservations[p.reservationId]) throw new ApiError('DUPLICATE', 'reservationId 既使用（冪等拒否）');
   if (p.slotKey && booking.slots[p.slotKey]) throw new ApiError('SLOT_CONFLICT', `枠競合: ${p.slotKey}`);
+  // @why: slotKey が未指定だと競合検知が一切効かず、同一日時の二重確定が成立する
+  //   （レッドチーム指摘）。確定済み予約の日時との重複も拒否する。
+  const normMs = Date.parse(p.datetime);
+  if (!p.slotKey && Object.values(booking.reservations).some(
+    (o) => o.status === 'CONFIRMED' && Math.abs(Date.parse(o.datetime) - normMs) < 60000
+      && o.minutes === p.minutes
+  )) {
+    throw new ApiError('SLOT_CONFLICT', '同日時の確定済み予約と重複（slotKey 未指定のため日時で判定）');
+  }
   const t = chooseTicket(booking.ticketList, {
     studentId: p.studentId, minutes: p.minutes,
     lessonDate: p.datetime.slice(0, 10), explicitGrantId: p.grantId || null,
@@ -392,18 +403,32 @@ function issueReceipt(store, p, { at, actor } = {}) {
 function setStudentNg(store, p, { at, actor } = {}) {
   reqStr(p, 'studentId', '生徒ID');
   if (!iso(p.datetime)) throw new ApiError('INVALID_INPUT', 'datetime は ISO8601 であること');
+  // @why: 生の表記（Z / オフセット差 / 秒の有無）で登録すると照合側（正規 JST 形式）と
+  //   一致せず NG が黙って無効になる（レッドチーム指摘）。登録時に正規 JST 形式へ揃える。
+  const datetime = normJstIso(p.datetime);
+  // @why: 冪等キーに at を含める。含めないと「登録→解除→再登録」の3度目が
+  //   初回登録と同キーになり黙って拒否される（レッドチーム指摘）。
   return commit(store, draft(EVENT_TYPES.STUDENT_NG_SET, {
-    studentId: p.studentId, datetime: p.datetime,
-  }, { at, actor: actor || p.studentId, reason: '生徒NG登録', key: `studentNg:${p.studentId}:${p.datetime}` }));
+    studentId: p.studentId, datetime,
+  }, { at, actor: actor || p.studentId, reason: '生徒NG登録', key: `studentNg:${p.studentId}:${datetime}:${at}` }));
 }
 
 /** 生徒NG解除 */
 function clearStudentNg(store, p, { at, actor } = {}) {
   reqStr(p, 'studentId', '生徒ID');
   if (!iso(p.datetime)) throw new ApiError('INVALID_INPUT', 'datetime は ISO8601 であること');
+  const datetime = normJstIso(p.datetime);
   return commit(store, draft(EVENT_TYPES.STUDENT_NG_CLEARED, {
-    studentId: p.studentId, datetime: p.datetime,
-  }, { at, actor: actor || p.studentId, reason: '生徒NG解除', key: `studentNgClear:${p.studentId}:${p.datetime}` }));
+    studentId: p.studentId, datetime,
+  }, { at, actor: actor || p.studentId, reason: '生徒NG解除', key: `studentNgClear:${p.studentId}:${datetime}:${at}` }));
+}
+
+/**
+ * 任意の ISO8601 日時を照合用の正規 JST 形式（YYYY-MM-DDTHH:mm:ss+09:00）へ正規化する。
+ */
+function normJstIso(dt) {
+  const ms = Date.parse(dt);
+  return new Date(ms + 9 * 3600 * 1000).toISOString().slice(0, 19) + '+09:00';
 }
 
 /**
@@ -413,6 +438,11 @@ function clearStudentNg(store, p, { at, actor } = {}) {
  */
 function setSlotAvailability(store, p, { at, actor } = {}) {
   reqStr(p, 'slotKey', '枠キー');
+  // @why: 正規形式（YYYY-MM-DDTHH:mm）以外の slotKey を受理すると、先生は「設定したつもり」
+  //   で枠は候補に現れ続ける（受理と効果の乖離。レッドチーム指摘）。入口で拒否する。
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(p.slotKey)) {
+    throw new ApiError('INVALID_INPUT', "slotKey は 'YYYY-MM-DDTHH:mm' 形式であること");
+  }
   // @why: フルーツ仕様（2026-10-04確定）では「できれば避けたい」を 🍉🍊🍇🍐 の4種で分類する。
   //   紫（単色の避けたい）は廃止済みのため、open/closed/ng にフルーツ4種を加えた7状態を受け付ける。
   //   フルーツ状態は絶対NGではなく「避けたい」: 振替候補には最後に回す（suggestChangeCandidates 参照）。
@@ -424,7 +454,7 @@ function setSlotAvailability(store, p, { at, actor } = {}) {
   if (booking.slots[p.slotKey]) throw new ApiError('SLOT_CONFLICT', '予約済みの枠は変更できません');
   return commit(store, draft(EVENT_TYPES.SLOT_AVAILABILITY_SET, {
     slotKey: p.slotKey, status: p.status,
-  }, { at, actor: actor || 'teacher', reason: '枠状態設定', key: `slotAvail:${p.slotKey}` }));
+  }, { at, actor: actor || 'teacher', reason: '枠状態設定', key: `slotAvail:${p.slotKey}:${p.status}` }));
 }
 
 /**

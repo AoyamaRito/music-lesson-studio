@@ -58,13 +58,22 @@ function approvalDeadline(lessonDatetime) {
  * 明示使用券が指定された場合はそれを優先（付け替え禁止）。
  */
 function chooseTicket(tickets, { studentId, minutes, lessonDate, explicitGrantId = null }) {
+  // @why: 呼び出し元が Map（state.tickets）と配列（booking.ticketList）の両方があり、
+  //   配列を渡すと explicitGrantId 経路で tickets.get が TypeError になる（レッドチーム指摘）。
+  //   両対応に正規化してから扱う。
+  const ticketMap = tickets instanceof Map
+    ? tickets
+    : new Map(tickets.map((t) => [t.grantId, t]));
   if (explicitGrantId) {
-    const g = tickets.get(explicitGrantId);
+    const g = ticketMap.get(explicitGrantId);
     if (g && g.state === 'available' && g.minutes === minutes) return g;
     return null;
   }
-  const pool = [...tickets.values()].filter(
+  // @why: 期限切れ（expiresAt < 受講日）の券は state==='available' 残りでも消化対象外。
+  //   フォールバック経由で期限切れ券が復活する穴（レッドチーム指摘）を塞ぐ。
+  const pool = [...ticketMap.values()].filter(
     (t) => t.studentId === studentId && t.minutes === minutes && t.state === 'available'
+      && !(t.expiresAt && t.expiresAt < lessonDate)
   );
   const inExpiry = pool.filter((t) => t.expiresAt && t.expiresAt >= lessonDate)
     .sort((a, b) => (a.expiresAt < b.expiresAt ? -1 : a.expiresAt > b.expiresAt ? 1 : a.seq - b.seq));
