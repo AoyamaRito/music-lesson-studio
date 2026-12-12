@@ -248,7 +248,7 @@ export function projectReservations(events) {
  * 枠状態・生徒NG・繰越の投影（再実装）。
  */
 export function projectAvailability(events) {
-  const state = { slotAvailability: {}, studentNg: {}, carryovers: [], lost: [], ticketState: {} };
+  const state = { slotAvailability: {}, studentNg: {}, carryovers: [], lost: [] };
   for (const ev of events) {
     const p = ev.payload || {};
     switch (ev.type) {
