@@ -59,7 +59,12 @@ function listBackups(backupDir) {
       const dir = path.join(backupDir, n);
       let manifest = null;
       const mf = path.join(dir, 'manifest.json');
-      if (fs.existsSync(mf)) manifest = JSON.parse(fs.readFileSync(mf, 'utf8'));
+      // @why: 壊れた manifest 1件でリスト全体（正常なバックアップからの復旧も）が
+      //   throw で全滅しない（レッドチーム指摘）。壊れは null 扱いでスキップ。
+      if (fs.existsSync(mf)) {
+        try { manifest = JSON.parse(fs.readFileSync(mf, 'utf8')); }
+        catch { manifest = null; }
+      }
       return { dir, name: n, manifest };
     });
 }
@@ -92,11 +97,14 @@ function restoreBackup(backupDir, targetPath) {
   fs.copyFileSync(src, targetPath);
   const store = new EventStore(targetPath);
   const mf = path.join(backupDir, 'manifest.json');
-  if (fs.existsSync(mf)) {
-    const manifest = JSON.parse(fs.readFileSync(mf, 'utf8'));
-    if (manifest.eventCount !== store.count) {
-      throw new Error(`スナップショット整合性エラー: manifest=${manifest.eventCount} 実際=${store.count}`);
-    }
+  // @why: manifest 無し（バックアップ中のクラッシュで起こり得る）スナップショットを
+  //   無検証で正本完全置換に使うと破壊的（レッドチーム指摘）。検証できないものは拒否する。
+  if (!fs.existsSync(mf)) {
+    throw new Error(`スナップショットに manifest が無いため検証できません: ${backupDir}`);
+  }
+  const manifest = JSON.parse(fs.readFileSync(mf, 'utf8'));
+  if (manifest.eventCount !== store.count) {
+    throw new Error(`スナップショット整合性エラー: manifest=${manifest.eventCount} 実際=${store.count}`);
   }
   return { restoredFrom: backupDir, eventCount: store.count, store };
 }

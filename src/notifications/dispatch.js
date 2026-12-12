@@ -96,7 +96,18 @@ class NotificationDispatcher {
     const results = [];
     for (const [notificationId, entries] of this._retryQueue) {
       for (const entry of entries) {
-        if (entry.attempt >= this.maxRetries) continue; // 上限到達分は再試行しない
+        if (entry.attempt >= this.maxRetries) {
+          // @why: 上限到達分を黙ってスキップすると「前日の案内が誰にも気づかれず失われる」
+          //   （レッドチーム指摘）。放棄を FAILED（最終）として記録し、キューから外す。
+          this._append({
+            type: FAILED,
+            reason: `再送上限到達・放棄（記録のみ。エスカレーションは未実装）: layer=${entry.layer}`,
+            idempotencyKey: `notify:${notificationId}:${entry.layer}:abandoned`,
+            payload: { notificationId, layer: entry.layer, attempt: entry.attempt, abandoned: true, errorMessage: `maxRetries=${this.maxRetries} 到達` },
+          });
+          entry.done = true;
+          continue;
+        }
         const job = this._byNotification(notificationId);
         entry.attempt += 1;
         const r = await this._attemptSend(

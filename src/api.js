@@ -24,8 +24,13 @@ const iso = (s) => typeof s === 'string' && !Number.isNaN(Date.parse(s));
 
 /** 必須文字列フィールド検査 */
 function reqStr(obj, key, what) {
-  const v = obj[key];
+  let v = obj[key];
   if (typeof v !== 'string' || !v) throw new ApiError('INVALID_INPUT', `${what}(${key}) は空でない文字列であること`);
+  // @why: 先頭 BOM（U+FEFF）や空白のみの ID は辞書比較・照合をすり抜け、二度押し対策や
+  //   同一性判定を無効化する（レッドチーム指摘）。常識運用として trim と制御文字拒否をする。
+  v = v.replace(/\uFEFF/g, '').trim();
+  if (!v) throw new ApiError('INVALID_INPUT', `${what}(${key}) は空でない文字列であること`);
+  if (/[\u0000-\u001f\u007f]/.test(v)) throw new ApiError('INVALID_INPUT', `${what}(${key}) に制御文字は使えません`);
   return v;
 }
 
@@ -143,12 +148,18 @@ function submitReservation(store, p, { at, actor, eventId, idempotencyKey } = {}
   if (!Array.isArray(p.candidateDatetimes) || p.candidateDatetimes.length === 0) {
     throw new ApiError('NO_CANDIDATES', '希望候補が1件もありません');
   }
+  // @why: 上限なしでは 10 万件の候補が受理されうる（レッドチーム指摘）。常識値 10 件で打ち切る。
+  if (p.candidateDatetimes.length > 10) {
+    throw new ApiError('INVALID_INPUT', '候補は最大10件まで');
+  }
   for (const dt of p.candidateDatetimes) {
     if (!iso(dt)) throw new ApiError('INVALID_INPUT', `候補日時が不正: ${dt}`);
   }
   // @why: 重複候補を黙って排除すると、投影上 candidates と hopeCount の整合が崩れる
   //   （検収レポート穴#4）。重複は入力エラーとして受理しない。
-  if (new Set(p.candidateDatetimes).size !== p.candidateDatetimes.length) {
+  //   文字列ではなく瞬間（epoch ms）で判定する（Z 表記と +09:00 表記の同一瞬間を別扱いにしない）。
+  const seenMs = new Set(p.candidateDatetimes.map((d) => Date.parse(d)));
+  if (seenMs.size !== p.candidateDatetimes.length) {
     throw new ApiError('INVALID_INPUT', '候補日時の重複は不可');
   }
   if (!Number.isInteger(p.hopeCount) || p.hopeCount < 1 || p.hopeCount > p.candidateDatetimes.length) {
@@ -521,9 +532,17 @@ function suggestChangeCandidates(store, p, { at } = {}) {
     if (ax !== bx) return ax < bx ? -1 : 1;
     return a.datetime < b.datetime ? -1 : 1;
   });
-  // フルーツ枠（できれば避けたい）は通常枠の候補が尽きた後へ回す（フルーツ仕様 §5）
-  out.sort((a, b) => (a.fruitRank || 0) - (b.fruitRank || 0));
-  return { ok: true, reservationId: r.reservationId, candidates: out.slice(0, 20) };
+  // @why: 「受講期限の近い生徒を優先」(§4) を主基準にし、フルーツ後回し (§5) は
+  //   同一期限群の中でのみ効かせる（フルーツソートの 2 回掛けで期限順が消えていた）。
+  out.sort((a, b) => {
+    const ax = a.ticketExpiresAt || '9999-12-31';
+    const bx = b.ticketExpiresAt || '9999-12-31';
+    if (ax !== bx) return ax < bx ? -1 : 1;
+    if ((a.fruitRank || 0) !== (b.fruitRank || 0)) return (a.fruitRank || 0) - (b.fruitRank || 0);
+    return a.datetime < b.datetime ? -1 : 1;
+  });
+  // 変更は3候補提示 (§4)。常識運用: 仕様値の 3 件に絞る。
+  return { ok: true, reservationId: r.reservationId, candidates: out.slice(0, 3) };
 }
 // <<< /BLOCK scheduleAssist
 

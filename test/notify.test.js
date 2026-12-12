@@ -99,10 +99,13 @@ test('再送: 最大回数を超えると再試行しない', async () => {
   await d.dispatch({ notificationId: 'n5', kind: 'INVOICE', recipientId: 'stu4' });
   const r1 = await d.processRetries(); // attempt 2（== maxRetries なので試行）
   assert.equal(r1.length, 1);
-  const r2 = await d.processRetries(); // attempt 3 > maxRetries → 試行しない
+  const r2 = await d.processRetries(); // attempt 3 > maxRetries → 試行せず放棄を記録
   assert.equal(r2.length, 0);
   const failed = store.eventsOfType(NOTIFICATION_FAILED);
-  assert.deepEqual(failed.map((e) => e.payload.attempt), [1, 2]);
+  // 試行は attempt 1・2。3回目は試行せず「放棄（abandoned）」を記録する
+  assert.deepEqual(failed.map((e) => e.payload.attempt), [1, 2, 2]);
+  assert.ok(failed[2].payload.abandoned);
+  assert.ok(failed[2].idempotencyKey.includes('abandoned'));
 });
 
 // --- 冪等 ---
