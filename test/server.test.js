@@ -193,6 +193,38 @@ test('GET /api/me/invoices が自分の請求のみ返す・push-subscribe は�
   });
 });
 
+test('push-subscribe が master.json に永続化される（イベントには刻まない・上書き・ invalid は400）', async () => {
+  await withServer(async (base, dataDir) => {
+    const sub = (endpoint) => ({ subscription: { endpoint, keys: { p256dh: 'k', auth: 'a' } } });
+    const post = (endpoint) => fetch(`${base}/api/me/push-subscribe`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-student-id': 'S1' },
+      body: JSON.stringify(sub(endpoint)),
+    });
+    assert.equal((await post('https://example.test/push-1')).status, 200);
+    // 同一生徒の再購読は上書き（端末変更に対応）
+    assert.equal((await post('https://example.test/push-2')).status, 200);
+
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const master = JSON.parse(fs.readFileSync(path.join(dataDir, 'master.json'), 'utf8'));
+    assert.equal(master.pushSubscriptions.S1.endpoint, 'https://example.test/push-2');
+
+    // endpoint なしは拒否
+    const bad = await fetch(`${base}/api/me/push-subscribe`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-student-id': 'S1' },
+      body: JSON.stringify({ subscription: {} }),
+    });
+    assert.equal(bad.status, 400);
+
+    // イベントストアには購読が現れない（PII マスタ分離）
+    const events = fs.readFileSync(path.join(dataDir, 'events.jsonl'), 'utf8');
+    assert.ok(!events.includes('push-2'));
+    assert.ok(!events.includes('pushSubscriptions'));
+  });
+});
+
 test('先生ログインゲート: TEACHER_PASSWORD 設定時は /teacher がログイン画面・正しいパスワードで最新TODO', async () => {
   await withServer(async (base, dataDir) => {
     // 未設定ならゲートなし（既存テスト互換）

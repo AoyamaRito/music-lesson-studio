@@ -99,6 +99,12 @@ function loadMaster() {
   try { return JSON.parse(fs.readFileSync(masterFile(), 'utf8')); } catch { return { students: [] }; }
 }
 
+function saveMaster(master) {
+  // 書き込みは原子的に（.tmp 経由）。PII はこのファイルにしか出さない。
+  fs.writeFileSync(masterFile() + '.tmp', JSON.stringify(master, null, 2), 'utf8');
+  fs.renameSync(masterFile() + '.tmp', masterFile());
+}
+
 function snapshot() {
   const store = new EventStore(eventsFile());
   const state = rebuildAll(store.allEvents());
@@ -474,8 +480,12 @@ async function handleStudentApi(req, res, url, p) {
     return sendJson(res, 200, { ok: true, datetime: body.datetime, status: 'NG_CLEARED' });
   }
   if (req.method === 'POST' && p === '/api/me/push-subscribe') {
-    // Q-xx: 購読の永続化は未実装（通知基盤と共に実装）。検証のみで受理を返す仮実装。
+    // 端末識別情報（endpoint 等）は PII 扱い → イベントに刻まず master.json 側に永続化（マスタ分離方式A）。
     if (!body.subscription || !body.subscription.endpoint) return sendJson(res, 400, { error: 'INVALID_INPUT' });
+    const master = loadMaster();
+    master.pushSubscriptions = master.pushSubscriptions || {};
+    master.pushSubscriptions[sid] = body.subscription;
+    saveMaster(master);
     return sendJson(res, 200, { ok: true });
   }
   sendJson(res, 404, { error: 'not found' });
