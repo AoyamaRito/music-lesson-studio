@@ -84,6 +84,7 @@ button.act.primary:hover{background:#c1121f;border-color:#c1121f;}
 <nav class="tabs" role="tablist">
   <button role="tab" aria-selected="true" data-tab="home">残数・予約</button>
   <button role="tab" aria-selected="false" data-tab="bookings">予約一覧</button>
+  <button role="tab" aria-selected="false" data-tab="schedule">自分の予定表</button>
   <button role="tab" aria-selected="false" data-tab="invoices">請求・入金</button>
   <button role="tab" aria-selected="false" data-tab="notify">通知設定</button>
 </nav>
@@ -129,6 +130,28 @@ button.act.primary:hover{background:#c1121f;border-color:#c1121f;}
     <div class="card">
       <h2>申請中（候補）</h2>
       <div id="pendingList"></div>
+    </div>
+  </section>
+
+  <!-- ②' 自分の予定表（フルーツ表記・設計方針03＋フルーツ仕様） -->
+  <section id="tab-schedule" role="tabpanel" class="hidden">
+    <div class="card">
+      <h2>自分の予定表</h2>
+      <div id="mySchedule"></div>
+      <p class="note">先生の空きはフルーツの絵文字で表示されます（🟢 無条件OK ／ 🍉🍊🍇🍐 できれば避けたい ／ 🔴 不可）。他の方の名前が見えることはありません。</p>
+    </div>
+    <div class="card">
+      <h2>振替候補（期限が近い順）</h2>
+      <div id="candBox"><p class="note">「変更」したい予約の候補を見るボタンを押すと、通える時間の候補を最大20件表示します。</p></div>
+    </div>
+    <div class="card">
+      <h2>自分のNG（都合の悪い日時）</h2>
+      <div class="row">
+        <input type="datetime-local" id="ngInput" style="min-height:44px;font-size:14px;border:1px solid var(--line);border-radius:8px;padding:6px;flex:1;">
+        <button class="act primary" id="btnNgAdd">NGを登録</button>
+      </div>
+      <div id="ngList" style="margin-top:8px;"></div>
+      <p class="note">NGに登録した時間は振替候補から外れます。振替先が決まるまで元の予約は有効です。</p>
     </div>
   </section>
 
@@ -222,7 +245,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
 function show(tab){
   document.querySelectorAll('nav.tabs button').forEach(b=>b.setAttribute('aria-selected',String(b.dataset.tab===tab)));
-  ['home','bookings','invoices','notify'].forEach(t=>$('#tab-'+t).classList.toggle('hidden',t!==tab));
+  ['home','bookings','schedule','invoices','notify'].forEach(t=>$('#tab-'+t).classList.toggle('hidden',t!==tab));
 }
 document.querySelectorAll('nav.tabs button').forEach(b=>b.addEventListener('click',()=>show(b.dataset.tab)));
 
@@ -352,8 +375,72 @@ async function loadAll(){
   }catch(e){$('#nextConfirmed').textContent='生徒ログインが必要です'; if(!SID) showStudentLogin();}
   try{remainData=await api('/api/me/remaining');renderRemain();}catch(e){}
   try{await loadBookings();}catch(e){}
+  try{await loadNg();renderMySchedule();}catch(e){}
   try{renderInvoices(await api('/api/me/invoices'));}catch(e){}
 }
 async function loadBookings(){bookingData=await api('/api/me/bookings');renderConfirmed();renderPending();}
+
+// ============================================================
+// 自分の予定表（フルーツ表記）
+// @why: 生徒は自分の予約・自分のNG・変更候補だけを見る。他者氏名・先生のNG理由は表示しない。
+// ============================================================
+const FRUIT_MARK = { open:'🟢', melon:'🍉', orange:'🍊', grape:'🍇', pear:'🍐', closed:'', ng:'🔴' };
+let myNg = [];
+let myFruitSlots = {}; // slotKey → status（先生の枠状態。生徒には空き希望としてフルーツ表示）
+
+function renderMySchedule(){
+  const el=$('#mySchedule');
+  const list=(bookingData&&bookingData.confirmed)||[];
+  if(!list.length){el.innerHTML='<p class="note">確定済みの予約はありません。</p>';return;}
+  el.innerHTML=list.map(r=>`
+    <div class="row">
+      <div><div class="t">${fmt(r.datetime)}（${r.minutes}分）</div></div>
+      <button class="act" data-cand="${r.reservationId}">候補を見る</button>
+    </div>`).join('');
+}
+$('#mySchedule').addEventListener('click',async(e)=>{
+  const rid=e.target.dataset&&e.target.dataset.cand;
+  if(!rid)return;
+  const box=$('#candBox');
+  box.innerHTML='<p class="note">候補を探しています…</p>';
+  try{
+    const r=await api('/api/me/change-candidates?reservationId='+encodeURIComponent(rid));
+    if(!r.candidates.length){box.innerHTML='<p class="note">通える候補が見つかりませんでした（先生の空きと自分のNGを確認してください）。</p>';return;}
+    box.innerHTML='<p class="note">期限が近い順（フルーツ枠＝できれば避けたい時間は後ろに回しています）：</p>'+
+      r.candidates.map(c=>{
+        const f=FRUIT_MARK[myFruitSlots[c.slotKey]]||'';
+        return `<div class="row"><div class="t">${fmt(c.datetime)}${f?` <span title="できれば避けたい時間">${f}</span>`:''}</div>
+          <button class="act primary" data-apply="${rid}" data-dt="${c.datetime}">この日時で変更申請</button></div>`;
+      }).join('');
+  }catch(err){box.innerHTML='<p class="note">候補の取得に失敗しました: '+esc(err.message)+'</p>';}
+});
+$('#candBox').addEventListener('click',async(e)=>{
+  const rid=e.target.dataset&&e.target.dataset.apply;
+  if(!rid)return;
+  if(!confirm('この日時で変更申請しますか？（承認のたらい回しなく、選ぶだけで承認されます）'))return;
+  try{
+    await api('/api/bookings/'+encodeURIComponent(rid)+'/change',{method:'POST',body:JSON.stringify({candidates:[e.target.dataset.dt]})});
+    alert('変更を受け付けました（変更先確定まで元予約は有効です）');await loadBookings();renderMySchedule();
+  }catch(err){alert('変更失敗: '+err.message);}
+});
+
+async function loadNg(){
+  try{ myFruitSlots=(await api('/api/me/slots')).slotAvailability || {}; }catch(e){}
+  try{
+    myNg=(await api('/api/me/ng')).ng;
+    $('#ngList').innerHTML=myNg.length?myNg.map(n=>`
+      <div class="row"><div class="t">${fmt(n.datetime)}</div><button class="act danger" data-delng="${n.datetime}">解除</button></div>`).join(''):'<p class="note">登録したNGはありません。</p>';
+  }catch(e){}
+}
+$('#ngList').addEventListener('click',async(e)=>{
+  const v=e.target.dataset&&e.target.dataset.delng;
+  if(!v)return;
+  try{await api('/api/me/ng',{method:'DELETE',body:JSON.stringify({datetime:v})});await loadNg();}catch(err){alert('解除失敗: '+err.message);}
+});
+$('#btnNgAdd').addEventListener('click',async()=>{
+  const v=$('#ngInput').value;
+  if(!v){alert('日時を選択してください');return;}
+  try{await api('/api/me/ng',{method:'POST',body:JSON.stringify({datetime:v+':00+09:00'})});$('#ngInput').value='';await loadNg();}catch(err){alert('登録失敗: '+err.message);}
+});
 loadAll();
 <!-- <<< /BLOCK script -->

@@ -329,7 +329,8 @@ function projectBooking(events) {
 
       // --- 固定枠MAP・振替候補（設計方針02・03） ---
       case EVENT_TYPES.SLOT_AVAILABILITY_SET: {
-        if (p.status === 'ng' || p.status === 'closed' || p.status === 'open') state.slotAvailability[p.slotKey] = p.status;
+        // フルーツ4種（melon/orange/grape/pear＝できれば避けたい）も枠状態として投影する（フルーツ仕様・紫は廃止）
+        if (['open', 'closed', 'ng', 'melon', 'orange', 'grape', 'pear'].includes(p.status)) state.slotAvailability[p.slotKey] = p.status;
         break;
       }
       case EVENT_TYPES.STUDENT_NG_SET: {

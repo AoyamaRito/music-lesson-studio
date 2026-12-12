@@ -449,6 +449,11 @@ async function handleStudentApi(req, res, url, p) {
       return sendJson(res, e.code === 'NOT_FOUND' ? 404 : 400, { error: e.code || 'INVALID_INPUT', message: e.message });
     }
   }
+  // 先生の枠状態（フルーツ表記用）。氏名・NG理由は含まない（生徒に他者の氏名を見せない設計）
+  if (req.method === 'GET' && p === '/api/me/slots') {
+    const { state } = snapshot();
+    return sendJson(res, 200, { slotAvailability: state.booking.slotAvailability || {} });
+  }
   // 自分のNG一覧
   if (req.method === 'GET' && p === '/api/me/ng') {
     const { state } = snapshot();

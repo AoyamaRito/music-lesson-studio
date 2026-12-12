@@ -222,6 +222,7 @@
       <button data-tab="remaining">③ 残数・期限</button>
       <button data-tab="billing">④ 請求・入金 <span class="nav-badge warn" id="nav-billing" hidden>0</span></button>
       <button data-tab="students">⑤ 生徒マスタ</button>
+      <button data-tab="slotmap">⑥ 固定枠MAP</button>
     </nav>
   </div>
 </header>
@@ -268,6 +269,23 @@
     <div class="table-card">
       <table id="students-table"><thead><tr><th>ID</th><th>氏名</th><th>電話</th><th>プラン</th><th>保護者</th></tr></thead><tbody></tbody></table>
     </div>
+  </section>
+
+  <section class="tab" id="tab-slotmap">
+    <h2>固定枠MAP（第1〜第4は固定枠・第5は振替用）</h2>
+    <p class="muted">セルをクリックで切替: 🟢 無条件OK → 🍉 → 🍊 → 🍇 → 🍐（できれば避けたい）→ 🔒 未開放 → 🔴 絶対無理。予約済みの枠は保護されます。</p>
+    <p class="muted">生徒側にはフルーツの絵文字で表示されます（例: 空き希望 🍇x2）。他の生徒名は生徒画面に映りません。</p>
+    <div class="btn-row" style="margin:10px 0;">
+      <button class="btn quiet" id="slotmap-prev">← 前の月</button>
+      <span id="slotmap-month" style="font-weight:700;align-self:center;"></span>
+      <button class="btn quiet" id="slotmap-next">次の月 →</button>
+      <label class="f">曜日<select id="slotmap-weekday"></select></label>
+    </div>
+    <div class="table-card">
+      <table id="slotmap-table"></table>
+    </div>
+    <h2>月間カレンダー（確定授業）</h2>
+    <div class="table-card"><div id="slotmap-month-cal"></div></div>
   </section>
 </main>
 <div id="toast" role="status"></div>
@@ -490,6 +508,91 @@ $('#form-invoice').addEventListener('submit', async (e) => {
   });
   toast('請求を作成しました'); refresh();
 });
+
+// ============================================================
+// ⑥ 固定枠MAP（フルーツ表記・設計方針02＋フルーツ仕様）
+// @why: 第1〜第4を自動確保・第5は振替用。枠クリックで 🟢→🍉→🍊→🍇→🍐→🔒→🔴 と切替。
+//   予約済みセルは生徒名を表示し、押しても何も起きない（保護）。
+// ============================================================
+const SLOT_TIMES = ['14:00','15:00','16:00','17:00','18:00','19:00','20:00','21:00'];
+const FRUIT_CYCLE = ['open','melon','orange','grape','pear','closed','ng'];
+const FRUIT_MARK = { open:'🟢', melon:'🍉', orange:'🍊', grape:'🍇', pear:'🍐', closed:'🔒', ng:'🔴' };
+let slotmapMonth = (new Date()).toISOString().slice(0, 7); // YYYY-MM
+let slotmapWeekday = 1; // 月=1（日曜=0）
+
+const WD_NAMES = ['日','月','火','水','木','金','土'];
+$('#slotmap-weekday').innerHTML = WD_NAMES.map((n, i) => `<option value="${i}" ${i===1?'selected':''}>${n}曜</option>`).join('');
+$('#slotmap-weekday').addEventListener('change', (e) => { slotmapWeekday = Number(e.target.value); renderSlotMap(); });
+$('#slotmap-prev').addEventListener('click', () => { slotmapMonth = shiftMonth(slotmapMonth, -1); renderSlotMap(); });
+$('#slotmap-next').addEventListener('click', () => { slotmapMonth = shiftMonth(slotmapMonth, 1); renderSlotMap(); });
+function shiftMonth(ym, d) { const dt = new Date(ym + '-01T00:00:00+09:00'); dt.setUTCMonth(dt.getUTCMonth() + d); return dt.toISOString().slice(0, 7); }
+
+// 指定月・指定曜日の第n回目の日付（YYYY-MM-DD）。第5が無ければ null
+function nthDate(ym, weekday, n) {
+  // @why: 曜日は暦日ベースで計算する（T00:00:00Z にすれば JST でも UTC でも同じ暦日の曜日になる）
+  const jst = new Date(`${ym}-01T00:00:00Z`);
+  const shift = (weekday - jst.getUTCDay() + 7) % 7;
+  const day = 1 + shift + (n - 1) * 7;
+  const dim = new Date(Number(ym.slice(0,4)), Number(ym.slice(5,7)), 0).getDate();
+  return day <= dim ? `${ym}-${String(day).padStart(2,'0')}` : null;
+}
+
+function slotStatusOf(slotKey) {
+  // 未設定の枠は講師側では 🟢（無条件OK・既定）として扱う（API側も unset は候補に含める）
+  return (S.slotAvailability && S.slotAvailability[slotKey]) || 'open';
+}
+function reservedOf(slotKey) {
+  return (S.reservations || []).find((r) => r.status === 'CONFIRMED' && String(r.datetime).slice(0, 16) === slotKey);
+}
+
+function renderSlotMap() {
+  const t = $('#slotmap-table'); if (!t) return;
+  $('#slotmap-month').textContent = `${slotmapMonth.replace('-', '/')}（${WD_NAMES[slotmapWeekday]}曜）`;
+  let html = '<thead><tr><th>時刻</th>' + [1,2,3,4,5].map((n) =>
+    { const d = nthDate(slotmapMonth, slotmapWeekday, n);
+      return `<th>${n===5?'第5・振替':'第'+n}${d ? `<br><span style="font-weight:400;font-size:11px;">${d.slice(5)}</span>` : '<br><span style="font-weight:400;font-size:11px;">なし</span>'}</th>`; }).join('') + '</tr></thead><tbody>';
+  for (const time of SLOT_TIMES) {
+    html += `<tr><td>${time}</td>`;
+    for (let n = 1; n <= 5; n++) {
+      const date = nthDate(slotmapMonth, slotmapWeekday, n);
+      if (!date) { html += '<td class="muted">—</td>'; continue; }
+      const slotKey = `${date}T${time}`;
+      const res = reservedOf(slotKey);
+      if (res) { html += `<td data-slot="${slotKey}" style="background:var(--accent-soft);font-weight:600;">${esc(res.studentName || res.studentId)}</td>`; }
+      else {
+        const st = slotStatusOf(slotKey);
+        html += `<td data-slot="${slotKey}" style="text-align:center;cursor:pointer;font-size:18px;" role="button" tabindex="0" aria-label="${slotKey} ${st}">${FRUIT_MARK[st]}</td>`;
+      }
+    }
+    html += '</tr>';
+  }
+  t.innerHTML = html + '</tbody>';
+  // 月間カレンダー（確定授業の一覧）
+  const cal = $('#slotmap-month-cal'); if (cal) {
+    const rows = (S.reservations || []).filter((r) => r.status === 'CONFIRMED' && String(r.datetime).slice(0, 7) === slotmapMonth)
+      .sort((a, b) => a.datetime < b.datetime ? -1 : 1)
+      .map((r) => `<div class="row" style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--line);"><span>${dt(r.datetime)}〜（${r.minutes}分）</span><span>${esc(r.studentName || r.studentId)}</span></div>`).join('');
+    cal.innerHTML = rows || '<div class="muted" style="padding:8px 0;">この月の確定授業はまだありません</div>';
+  }
+}
+
+$('#slotmap-table').addEventListener('click', async (e) => {
+  const cell = e.target.closest('td[data-slot]');
+  if (!cell) return;
+  const slotKey = cell.dataset.slot;
+  if (reservedOf(slotKey)) return; // 予約済み枠は保護
+  const cur = slotStatusOf(slotKey);
+  const next = FRUIT_CYCLE[(FRUIT_CYCLE.indexOf(cur) + 1) % FRUIT_CYCLE.length];
+  try {
+    await api('/api/teacher/slot-availability', { slotKey, status: next });
+    S.slotAvailability = S.slotAvailability || {}; S.slotAvailability[slotKey] = next;
+    cell.textContent = FRUIT_MARK[next];
+  } catch (err) { toast('変更失敗: ' + err.message); }
+});
+
+// 自動更新の render 後に固定枠MAPも再描画する（function宣言は再代入可）
+const _renderSlotBase = render;
+render = function () { _renderSlotBase(); if (S) renderSlotMap(); };
 
 refresh(); setupAuto();
 const ss = $('#student-search'); if (ss) ss.addEventListener('input', () => render());

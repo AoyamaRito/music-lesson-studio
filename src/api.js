@@ -413,7 +413,12 @@ function clearStudentNg(store, p, { at, actor } = {}) {
  */
 function setSlotAvailability(store, p, { at, actor } = {}) {
   reqStr(p, 'slotKey', '枠キー');
-  if (!['open', 'closed', 'ng'].includes(p.status)) throw new ApiError('INVALID_INPUT', "status は 'open'|'closed'|'ng'");
+  // @why: フルーツ仕様（2026-10-04確定）では「できれば避けたい」を 🍉🍊🍇🍐 の4種で分類する。
+  //   紫（単色の避けたい）は廃止済みのため、open/closed/ng にフルーツ4種を加えた7状態を受け付ける。
+  //   フルーツ状態は絶対NGではなく「避けたい」: 振替候補には最後に回す（suggestChangeCandidates 参照）。
+  if (!['open', 'closed', 'ng', 'melon', 'orange', 'grape', 'pear'].includes(p.status)) {
+    throw new ApiError('INVALID_INPUT', "status は 'open'|'closed'|'ng'|'melon'|'orange'|'grape'|'pear'");
+  }
   const { booking } = buildView(store);
   // 予約済み枠は保護（設計: 予約済みの枠は保護します）
   if (booking.slots[p.slotKey]) throw new ApiError('SLOT_CONFLICT', '予約済みの枠は変更できません');
@@ -466,6 +471,8 @@ function suggestChangeCandidates(store, p, { at } = {}) {
       const avail = booking.slotAvailability[slotKey];
       if (avail === 'ng' || avail === 'closed') continue;         // 講師NG・未開放は除外
       if (booking.studentNg[`${r.studentId}|${jstIsoStart}`]) continue; // 生徒のNGは除外
+      // フルーツ状態（できれば避けたい）は候補から外さず、後回しにする（full: 普通の枠が先、フルーツが後）
+      const fruitRank = { melon: 1, orange: 2, grape: 3, pear: 4 }[avail] || 0;
       // 消化される券の期限（受講期限が近い人を優先、の基準値）
       const t = booking.ticketList.find((x) => x.grantId === r.ticketGrantId);
       out.push({
@@ -473,6 +480,7 @@ function suggestChangeCandidates(store, p, { at } = {}) {
         gapFill: true,
         ticketExpiresAt: t && t.expiresAt ? t.expiresAt : null,
         slotKey,
+        fruitRank,
       });
     }
   }
@@ -483,6 +491,8 @@ function suggestChangeCandidates(store, p, { at } = {}) {
     if (ax !== bx) return ax < bx ? -1 : 1;
     return a.datetime < b.datetime ? -1 : 1;
   });
+  // フルーツ枠（できれば避けたい）は通常枠の候補が尽きた後へ回す（フルーツ仕様 §5）
+  out.sort((a, b) => (a.fruitRank || 0) - (b.fruitRank || 0));
   return { ok: true, reservationId: r.reservationId, candidates: out.slice(0, 20) };
 }
 // <<< /BLOCK scheduleAssist

@@ -181,3 +181,32 @@ test('設計03: 振替候補 — 受講期限の近い券ほど優先的に並�
   const sug1 = api.suggestChangeCandidates(store, { reservationId: 'r1' }, { at: '2025-06-06T09:00:00+09:00' });
   assert.ok(sug1.candidates.every((c) => c.ticketExpiresAt === '2099-12-31' || c.ticketExpiresAt === null));
 });
+
+// ============================================================================
+// フルーツ予約仕様（2026-10-04確定）: 🍉🍊🍇peare を「できれば避けたい」として扱う
+// ============================================================================
+test('フルーツ仕様: 枠状態に melon/orange/grape/pear を設定できる（紫は廃止）', () => {
+  const store = tmpStore(); seed(store); confirmed(store);
+  for (const [i, st] of ['melon', 'orange', 'grape', 'pear'].entries()) {
+    api.setSlotAvailability(store, { slotKey: `2025-07-01T1${i}:00`, status: st }, { at });
+  }
+  const { booking } = api.buildView(store);
+  assert.equal(booking.slotAvailability['2025-07-01T10:00'], 'melon');
+  assert.equal(booking.slotAvailability['2025-07-01T13:00'], 'pear');
+  assert.throws(() => api.setSlotAvailability(store, { slotKey: '2025-07-02T10:00', status: 'purple' }, { at }), (e) => e.code === 'INVALID_INPUT');
+});
+
+test('フルーツ仕様: フルーツ枠は候補から除外されず、通常枠の後に回る', () => {
+  const store = tmpStore(); seed(store); confirmed(store, 'r1');
+  // 授業直後・直前にあたる候補時刻の一方をフルーツ（🍇）にする
+  api.setSlotAvailability(store, { slotKey: '2025-06-10T16:00', status: 'grape' }, { at });
+  api.setSlotAvailability(store, { slotKey: '2025-06-10T17:00', status: 'grape' }, { at });
+  const sug = api.suggestChangeCandidates(store, { reservationId: 'r1' }, { at: '2025-06-06T09:00:00+09:00' });
+  const ks = sug.candidates.map((c) => c.slotKey);
+  assert.ok(ks.includes('2025-06-10T17:00'), 'フルーツ枠も候補には含まれる');
+  // フルーツ枠は fruitRank>0 で後ろに回る
+  const firstClean = sug.candidates.findIndex((c) => !c.fruitRank);
+  const firstFruit = sug.candidates.findIndex((c) => c.fruitRank);
+  assert.ok(firstClean !== -1, '通常枠の候補がある');
+  assert.ok(firstFruit === -1 || firstClean < firstFruit, '通常枠がフルーツ枠より先');
+});
