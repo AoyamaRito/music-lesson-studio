@@ -267,6 +267,19 @@
   </section>
 
   <section class="tab" id="tab-slotmap">
+    <h2>枠の開閉（よく使う操作）</h2>
+    <div class="table-card" style="padding:12px;margin-bottom:14px;">
+      <div class="bulk-row" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+        <label class="f">曜日<select id="bulk-weekday"></select></label>
+        <label class="f">開始<select id="bulk-start"></select></label>
+        <label class="f">終了<select id="bulk-end"></select></label>
+        <button class="btn primary" id="bulk-open">この時間を開く</button>
+        <button class="btn quiet" id="bulk-close">この時間を閉じる（🔒）</button>
+        <button class="btn quiet" id="bulk-reset">表示中の月をすべて🟢に戻す</button>
+      </div>
+      <p class="muted" style="margin-top:6px;">例: 「火曜 14:00〜19:00 を開く」→ 該当の全セルが 🟢 になります。セルを個別にクリックしても切り替えられます。</p>
+      <div id="bulk-result" class="muted" style="margin-top:4px;"></div>
+    </div>
     <h2>固定枠MAP（第1〜第4は固定枠・第5は振替用）</h2>
     <p class="muted">セルをクリックで切替: 🟢 無条件OK → 🍉 → 🍊 → 🍇 → 🍐（できれば避けたい）→ 🔒 未開放 → 🔴 絶対無理。予約済みの枠は保護されます。</p>
     <p class="muted">生徒側にはフルーツの絵文字で表示されます（例: 空き希望 🍇x2）。他の生徒名は生徒画面に映りません。</p>
@@ -491,6 +504,47 @@ $('#slotmap-weekday').innerHTML = WD_NAMES.map((n, i) => `<option value="${i}" $
 $('#slotmap-weekday').addEventListener('change', (e) => { slotmapWeekday = Number(e.target.value); renderSlotMap(); });
 $('#slotmap-prev').addEventListener('click', () => { slotmapMonth = shiftMonth(slotmapMonth, -1); renderSlotMap(); });
 $('#slotmap-next').addEventListener('click', () => { slotmapMonth = shiftMonth(slotmapMonth, 1); renderSlotMap(); });
+
+// ---- 枠の一括開閉（よく使う機能を前に出した。個別クリックの上位互換ではなく併用） ----
+// @why: [2026-12-13] 来月の営業枠を前もって入れるのが日常操作になるため、1セルずつの
+//   クリックだけでなく「火曜 14:00〜19:00 を開く」のような一括操作を用意する。
+const BULK_TIMES = SLOT_TIMES.slice();
+function bulkSel(id, def) { return `<option value="${def}">${def}</option>`; }
+$('#bulk-weekday').innerHTML = WD_NAMES.map((n, i) => `<option value="${i}">${n}曜</option>`).join('');
+$('#bulk-start').innerHTML = BULK_TIMES.map((t) => `<option value="${t}">${t}</option>`).join('');
+$('#bulk-end').innerHTML = BULK_TIMES.map((t) => `<option value="${t}">${t}</option>`).join('');
+$('#bulk-start').value = '14:00'; $('#bulk-end').value = '21:00';
+async function bulkSet(status) {
+  const wd = Number($('#bulk-weekday').value);
+  const st = $('#bulk-start').value, en = $('#bulk-end').value;
+  if (st >= en) { $('#bulk-result').textContent = '開始 < 終了 の時間帯を選んでください'; return; }
+  let n = 0, skip = 0, err = 0;
+  for (let week = 1; week <= 5; week++) {
+    const date = nthDate(slotmapMonth, wd, week);
+    if (!date) continue;
+    for (const t of BULK_TIMES) {
+      if (t < st || t >= en) continue;
+      const slotKey = `${date}T${t}`;
+      if (reservedOf(slotKey)) { skip++; continue; } // 予約済み枠は保護
+      try { await api('/api/teacher/slot-availability', { slotKey, status }); S.slotAvailability = S.slotAvailability || {}; S.slotAvailability[slotKey] = status; n++; }
+      catch (e) { err++; }
+    }
+  }
+  renderSlotMap();
+  $('#bulk-result').textContent = `${n}件を${status === 'open' ? '🟢 開放' : '🔒 未開放'}にしました（予約済み${skip}件は保護${err ? `・失敗${err}件` : ''}）`;
+}
+$('#bulk-open').addEventListener('click', () => bulkSet('open'));
+$('#bulk-close').addEventListener('click', () => bulkSet('closed'));
+$('#bulk-reset').addEventListener('click', async () => {
+  let n = 0, skip = 0;
+  for (const [slotKey, cur] of Object.entries(S.slotAvailability || {})) {
+    if (!slotKey.startsWith(slotmapMonth)) continue;
+    if (reservedOf(slotKey)) { skip++; continue; }
+    try { await api('/api/teacher/slot-availability', { slotKey, status: 'open' }); S.slotAvailability[slotKey] = 'open'; n++; } catch (e) {}
+  }
+  renderSlotMap();
+  $('#bulk-result').textContent = `${n}件を🟢に戻しました（予約済み${skip}件は保護）`;
+});
 function shiftMonth(ym, d) { const dt = new Date(ym + '-01T00:00:00+09:00'); dt.setUTCMonth(dt.getUTCMonth() + d); return dt.toISOString().slice(0, 7); }
 
 // 指定月・指定曜日の第n回目の日付（YYYY-MM-DD）。第5が無ければ null
