@@ -757,16 +757,19 @@ function renderPenPalette() {
   // @why: [2026-12-13] ユーザー指摘「現在選んでいるパレットが左上にあった方がいい。バケツ時にわかりにくい」。
   //   選択中の道具は右端の小さな文字だと見落とす。左端に大きく出し、道具ごとに「何が起きるか」を
   //   言葉で示す（バケツは特に『クリックした所と同じ色の連続領域を塗る』と明示しないと誤解する）。
+  // @why: [2026-12-13] ユーザー指摘「現在のペン種類の幅が変わるのがかなりうざい」。
+  //   表示ブロックの幅が文字数で変わると、右隣のペン・道具ボタンが横にずれて押し間違える。
+  //   名前は短い表記にし、ブロックは固定幅（.pen-now の width）にして、長文は省略表示にする。
+  const PEN_SHORT = { open:'無条件OK', melon:'スイカ', orange:'オレンジ', grape:'ブドウ', pear:'ナシ', closed:'未開放', ng:'絶対無理' };
   const NOW = {
-    pen: () => ({ mark: FRUIT_MARK[activePen], name: `${PEN_LABEL[activePen]}のペン`, hint: 'クリック/ドラッグで塗る' }),
-    bucket: () => ({ mark: '🪣', name: 'バケツ', hint: 'クリックした所と<u>同じ色のつながった範囲</u>をまとめて塗る' }),
-    eraser: () => ({ mark: '🧽', name: '消しゴム', hint: 'クリック/ドラッグで 🟢（無条件OK）に戻す' }),
+    pen: () => ({ mark: FRUIT_MARK[activePen], name: `${PEN_SHORT[activePen]}のペン`, hint: 'ドラッグで塗る' }),
+    bucket: () => ({ mark: '🪣', name: 'バケツ', hint: '同じ色の範囲を塗る' }),
+    eraser: () => ({ mark: '🧽', name: '消しゴム', hint: '🟢（無条件OK）に戻す' }),
   };
   const n = NOW[activeTool]();
-  const now = `<div class="pen-now" aria-live="polite" style="display:flex;align-items:center;gap:8px;padding:4px 10px;border-radius:10px;background:var(--accent-soft);border:2px solid var(--accent);margin-right:8px;">`
-    + `<span style="font-size:22px;line-height:1;">${n.mark}</span>`
-    + `<span style="display:flex;flex-direction:column;line-height:1.25;"><b style="font-size:13px;">いま: ${n.name}</b>`
-    + `<span class="muted" style="font-size:11px;">${n.hint}</span></span></div>`;
+  const now = `<div class="pen-now" aria-live="polite" title="いま: ${n.name}（${n.hint}）">`
+    + `<span class="pen-now-mark">${n.mark}</span>`
+    + `<span class="pen-now-text"><b>いま: ${n.name}</b><span class="muted">${n.hint}</span></span></div>`;
   const html = now + penBtns + '<span style="width:10px;"></span>' + toolBtns + undoBtn
     + `<span class="muted" style="font-size:11px;align-self:center;margin-left:auto;">1〜7 ペン / B バケツ / E 消しゴム / Ctrl+Z 戻す</span>`;
   for (const pal of pals) { pal.innerHTML = html; pal.dataset.tool = activeTool; }
@@ -923,6 +926,13 @@ paintStyle.textContent = 'td[data-slot]{touch-action:none;user-select:none;curso
   + 'table.grid-fixed td.reserved{font-size:11px;}\n'
   + 'body.tool-bucket td[data-slot]{cursor:copy;}\n'
   + 'body.tool-eraser td[data-slot]{cursor:grab;}\n'
+  + '.pen-now{display:flex;align-items:center;gap:8px;flex:0 0 178px;width:178px;min-width:178px;'
+  + 'padding:4px 10px;border-radius:10px;background:var(--accent-soft);border:2px solid var(--accent);'
+  + 'margin-right:8px;overflow:hidden;}\n'
+  + '.pen-now-mark{font-size:22px;line-height:1;flex:0 0 auto;}\n'
+  + '.pen-now-text{display:flex;flex-direction:column;line-height:1.25;min-width:0;overflow:hidden;}\n'
+  + '.pen-now-text b,.pen-now-text span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:11px;}\n'
+  + '.pen-now-text b{font-size:13px;}\n'
   + '.pen-palette-bar{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:8px 0;padding:6px;'
   + 'position:sticky;top:0;z-index:20;background:var(--card);border:1px solid var(--line);border-radius:10px;'
   + 'box-shadow:0 2px 6px rgba(0,0,0,.06);}';
