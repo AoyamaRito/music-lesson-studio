@@ -402,6 +402,10 @@ async function handle(req, res) {
         '/api/teacher/invoice': apiInvoice,
         '/api/teacher/payment': apiPayment,
         '/api/teacher/receipt': apiReceipt,
+         '/api/teacher/refund': (b) => { const { store: st2 } = snapshot(); return api.requestRefund(st2, b, { at: new Date().toISOString() }); },
+        '/api/teacher/refund-complete': (b) => { const { store: st2 } = snapshot(); return api.completeRefund(st2, b, { at: new Date().toISOString() }); },
+        '/api/teacher/notice': (b) => { const { store: st2 } = snapshot(); return api.queueNotice(st2, b, { at: new Date().toISOString() }); },
+        '/api/teacher/gave-up': (b) => { const { store: st2 } = snapshot(); return api.logGaveUp(st2, b, { at: new Date().toISOString() }); },
         '/api/teacher/slot-availability': (b) => { const { store: st2 } = snapshot(); return api.setSlotAvailability(st2, { slotKey: b.slotKey, status: b.status }, { at: new Date().toISOString() }); },
       };
       const fn = map[p];
@@ -520,6 +524,16 @@ async function handleStudentApi(req, res, url, p) {
     if (!body.datetime) return sendJson(res, 400, { error: 'INVALID_INPUT' });
     api.clearStudentNg(store, { studentId: sid, datetime: body.datetime }, { at });
     return sendJson(res, 200, { ok: true, datetime: body.datetime, status: 'NG_CLEARED' });
+  }
+  if (req.method === 'POST' && p === '/api/me/withdraw') {
+    // 実証移植: 退会。Q-xx 仮採用（未来予約・残余券の扱いは残余券ルールに準拠）
+    const out = api.withdrawStudent(store, { studentId: sid, reason: body.reason }, { at, actor: sid });
+    return sendJson(res, 200, { ok: true, status: 'WITHDRAWN', idempotent: !!out.idempotent });
+  }
+  if (req.method === 'POST' && p === '/api/me/gave-up') {
+    // 実証移植: 予約断念の記録（事務がフォローできるように）
+    api.logGaveUp(store, { studentId: sid, wantedDate: body.wantedDate || null, reason: body.reason, idempotencyKey: body.idempotencyKey }, { at, actor: sid });
+    return sendJson(res, 201, { ok: true });
   }
   if (req.method === 'POST' && p === '/api/me/push-subscribe') {
     // 端末識別情報（endpoint 等）は PII 扱い → イベントに刻まず master.json 側に永続化（マスタ分離方式A）。

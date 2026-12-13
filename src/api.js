@@ -403,6 +403,70 @@ function issueReceipt(store, p, { at, actor } = {}) {
 // <<< /BLOCK teacherCommands
 
 // ============================================================================
+// 契約ライフサイクル・返金・通知の記録（実証実験 [2026-12-13] からの移植）
+// @why: music-school 実証（12ヶ月・200人生徒）で「退会・返金・督促記録・予約断念の
+//   操作がAPIに存在せず、現実運転で困る」ことが判明。イベント型は schema に既存だったので
+//   コマンド層とHTTPを接続する。Q-xx 仮採用: 退会時の未来予約の扱いは残余券の扱いに準拠。
+// @tags: SPEC, Q-xx, PORTED_FROM_EXPERIMENT
+
+/** 退会。冪等キー withdraw:{studentId}。既に退会済みなら拒否（二重退会イベントを作らない） */
+function withdrawStudent(store, p, { at, actor } = {}) {
+  reqStr(p, 'studentId', '生徒ID');
+  const contract = require('./projections/contractPrice').projectContractPrice(store.allEvents());
+  const st = contract.byStudent[p.studentId];
+  if (!st) throw new ApiError('NOT_FOUND', '入会履歴が存在しない');
+  if (st.status === 'withdrawn') throw new ApiError('ALREADY_WITHDRAWN', '既に退会済み');
+  return commit(store, draft(EVENT_TYPES.WITHDRAW, { studentId: p.studentId },
+    { at, actor: actor || 'teacher', reason: p.reason || '退会', key: `withdraw:${p.studentId}` }));
+}
+
+/** 返金申請。冪等キー providerTxId。同 refundId・同トランザクションの二重申請を拒否 */
+function requestRefund(store, p, { at, actor } = {}) {
+  reqStr(p, 'refundId', '返金ID');
+  reqStr(p, 'providerTxId', '決済事業者トランザクションID');
+  reqStr(p, 'invoiceId', '請求ID');
+  const view = require('./projections/refunds').projectRefunds(store.allEvents());
+  if (view.byRefundId[p.refundId]) throw new ApiError('DUPLICATE_REFUND', '同返金IDは既に申請済み');
+  const tx = Object.values(view.byRefundId).find((r) => r.providerTxId === p.providerTxId && r.status !== 'failed');
+  if (tx) throw new ApiError('DUPLICATE_PROVIDER_TX', '同トランザクションの返金は既に存在');
+  return commit(store, draft(EVENT_TYPES.REFUND_REQUEST, {
+    studentId: p.studentId, refundId: p.refundId, providerTxId: p.providerTxId,
+    invoiceId: p.invoiceId, amount: p.amount ?? null,
+  }, { at, actor: actor || 'teacher', reason: p.reason || '返金申請', key: `refund:${p.providerTxId}` }));
+}
+
+/** 返金完了（決済事業者の Webhook 相当。再送冪等はプロジェクション側） */
+function completeRefund(store, p, { at, actor } = {}) {
+  reqStr(p, 'refundId', '返金ID');
+  reqStr(p, 'providerTxId', '決済事業者トランザクションID');
+  const view = require('./projections/refunds').projectRefunds(store.allEvents());
+  const r = view.byRefundId[p.refundId];
+  if (!r) throw new ApiError('NOT_FOUND', '返金申請が存在しない');
+  if (r.status === 'completed') return { ok: true, idempotent: true, events: [] };
+  if (r.status === 'failed') throw new ApiError('REFUND_FAILED_ALREADY', '失敗済みの返金は完了にできない');
+  return commit(store, draft(EVENT_TYPES.REFUND_COMPLETE, { refundId: p.refundId, providerTxId: p.providerTxId },
+    { at, actor: actor || 'system', reason: '返金完了', key: `refunddone:${p.providerTxId}` }));
+}
+
+/** 予約断念の記録（実証で「黙って消える生徒」を事務がフォローできない問題の対策） */
+function logGaveUp(store, p, { at, actor } = {}) {
+  reqStr(p, 'studentId', '生徒ID');
+  return commit(store, draft('GAVE_UP', { studentId: p.studentId, wantedDate: p.wantedDate || null, reason: p.reason || 'no_slots' },
+    { at, actor: actor || p.studentId, reason: '予約断念（満席等）', key: p.idempotencyKey }));
+}
+
+/** 督促・連絡を1回ずつ記録（実証で「通知が溜まる一方で履歴が残らない」問題の対策） */
+function queueNotice(store, p, { at, actor } = {}) {
+  reqStr(p, 'studentId', '生徒ID');
+  reqStr(p, 'message', '本文');
+  return commit(store, draft(EVENT_TYPES.NOTIFICATION_QUEUED, {
+    notificationId: p.notificationId || `n-${Date.now()}-${Math.floor(Math.random() * 1e6)}`,
+    kind: p.kind || 'unpaid', recipientId: p.studentId, layers: p.layers || ['app'], message: p.message,
+  }, { at, actor: actor || 'teacher', reason: p.reason || '未払いのご案内', key: p.idempotencyKey }));
+}
+
+// ============================================================================
+// ============================================================================
 // 固定枠MAP・振替候補（設計方針02・03）
 // ============================================================================
 
@@ -553,6 +617,7 @@ module.exports = {
   buildView,
   // 生徒
   getRemaining, getMyReservations, getMyInvoices, submitReservation, withdrawCandidate, requestChange, cancelReservation,
+  withdrawStudent, requestRefund, completeRefund, logGaveUp, queueNotice,
   setStudentNg, clearStudentNg, suggestChangeCandidates,
   // 先生
   approveSubmission, confirmReservation, confirmChange, dailyExecuteAll, recordPayment, issueReceipt,

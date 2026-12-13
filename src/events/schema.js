@@ -65,7 +65,8 @@ const EVENT_TYPES = {
   LESSON_EXECUTED: 'LESSON_EXECUTED',                       // 実施確定（個別/一括）
   LESSON_NO_SHOW: 'LESSON_NO_SHOW',                         // 無連絡15分超（1回消化）
   LESSON_TEACHER_ABSENT: 'LESSON_TEACHER_ABSENT',           // 先生都合（消化せず同長振替）
-  LATE_NOTICE_RECORDED: 'LATE_NOTICE_RECORDED',             // 事前連絡（手動フラグ・Q13 仮採用）
+  LATE_NOTICE_RECORDED: 'LATE_NOTICE_RECORDED',
+  GAVE_UP: 'GAVE_UP',         // 予約断念の記録（実証移植: 事務がフォローできるように残す）             // 事前連絡（手動フラグ・Q13 仮採用）
   CLOSURE_REGISTERED: 'CLOSURE_REGISTERED',                 // 休業日登録
   CLOSURE_HANDLED: 'CLOSURE_HANDLED',                       // 休業影響分の選択一括処理
   SLOT_GENERATED: 'SLOT_GENERATED',                         // 固定枠生成（冪等キー付き）
@@ -138,6 +139,7 @@ const REQUIRED_PAYLOAD = {
   [EVENT_TYPES.EXPIRY_CARRYOVER_ISSUED]: { studentId: 'string', minutes: 'number', carryOverId: 'string', grantId: 'string' },
   [EVENT_TYPES.EXPIRY_LOST]: { studentId: 'string', grantId: 'string', lostReason: 'string' },
   // --- 通知系（個人情報は recipientId 参照のみ。アドレス等は書かない） ---
+  [EVENT_TYPES.GAVE_UP]: { studentId: 'string' }, // wantedDate/reason は任意
   [EVENT_TYPES.NOTIFICATION_QUEUED]:  { notificationId: 'string', kind: 'string', recipientId: 'string', layers: 'array' },
   [EVENT_TYPES.NOTIFICATION_SENT]:    { notificationId: 'string', layer: 'string', attempt: 'number' },
   [EVENT_TYPES.NOTIFICATION_FAILED]:  { notificationId: 'string', layer: 'string', attempt: 'number', errorMessage: 'string' },
