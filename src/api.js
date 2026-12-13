@@ -520,7 +520,8 @@ function setSlotAvailability(store, p, { at, actor } = {}) {
   }
   // @why: フルーツ仕様（2026-10-04確定）では「できれば避けたい」を 🍉🍊🍇🍐 の4種で分類する。
   //   紫（単色の避けたい）は廃止済みのため、open/closed/ng にフルーツ4種を加えた7状態を受け付ける。
-  //   フルーツ状態は絶対NGではなく「避けたい」: 振替候補には最後に回す（suggestChangeCandidates 参照）。
+  //   フルーツ状態は絶対NGではなく「避けたい」。優先度ではない: 同じフルーツ=グループ、
+  //   「x2」はそのグループの定員（[2026-12-13] ユーザー指摘・仕様 §2 確認）。
   if (!['open', 'closed', 'ng', 'melon', 'orange', 'grape', 'pear'].includes(p.status)) {
     throw new ApiError('INVALID_INPUT', "status は 'open'|'closed'|'ng'|'melon'|'orange'|'grape'|'pear'");
   }
@@ -576,8 +577,10 @@ function suggestChangeCandidates(store, p, { at } = {}) {
       const avail = booking.slotAvailability[slotKey];
       if (avail === 'ng' || avail === 'closed') continue;         // 講師NG・未開放は除外
       if (booking.studentNg[`${r.studentId}|${jstIsoStart}`]) continue; // 生徒のNGは除外
-      // フルーツ状態（できれば避けたい）は候補から外さず、後回しにする（full: 普通の枠が先、フルーツが後）
-      const fruitRank = { melon: 1, orange: 2, grape: 3, pear: 4 }[avail] || 0;
+      // フルーツ状態は「優先度」ではない（[2026-12-13] ユーザー指摘・仕様 §2）:
+      //   同じフルーツ=同じグループで、x2 は「そのグループに何人入れていいか」の定員。
+      //   フルーツ枠も通常の候補として等しく提示する（後回しにしない）。fruitRank は廃止。
+      const fruitRank = 0;
       // 消化される券の期限（受講期限が近い人を優先、の基準値）
       const t = booking.ticketList.find((x) => x.grantId === r.ticketGrantId);
       out.push({
@@ -612,9 +615,8 @@ function suggestChangeCandidates(store, p, { at } = {}) {
           const avail = booking.slotAvailability[slotKey];
           if (avail === 'ng' || avail === 'closed') continue;        // 講師が明示的に閉じた枠のみ除外
           if (booking.studentNg[`${r.studentId}|${isoStart}`]) continue; // 生徒のNGは除外
-          const fruitRank = { melon: 1, orange: 2, grape: 3, pear: 4 }[avail] || 0;
-          if (out.some((c) => c.slotKey === slotKey)) continue;
-          out.push({ datetime: isoStart, gapFill: false, ticketExpiresAt: (booking.ticketList.find((x) => x.grantId === r.ticketGrantId) || {}).expiresAt || null, slotKey, fruitRank });
+          if (out.some((c) => c.slotKey === slotKey)) continue; // フルーツ枠も等しく候補にする（優先度でない）
+          out.push({ datetime: isoStart, gapFill: false, ticketExpiresAt: (booking.ticketList.find((x) => x.grantId === r.ticketGrantId) || {}).expiresAt || null, slotKey });
         }
       }
       day = new Date(day.getTime() + 864e5);
@@ -627,15 +629,8 @@ function suggestChangeCandidates(store, p, { at } = {}) {
     if (ax !== bx) return ax < bx ? -1 : 1;
     return a.datetime < b.datetime ? -1 : 1;
   });
-  // @why: 「受講期限の近い生徒を優先」(§4) を主基準にし、フルーツ後回し (§5) は
-  //   同一期限群の中でのみ効かせる（フルーツソートの 2 回掛けで期限順が消えていた）。
-  out.sort((a, b) => {
-    const ax = a.ticketExpiresAt || '9999-12-31';
-    const bx = b.ticketExpiresAt || '9999-12-31';
-    if (ax !== bx) return ax < bx ? -1 : 1;
-    if ((a.fruitRank || 0) !== (b.fruitRank || 0)) return (a.fruitRank || 0) - (b.fruitRank || 0);
-    return a.datetime < b.datetime ? -1 : 1;
-  });
+  // 期限順 → 日時順のみ。フルーツ枠を後回しにするソートは廃止（優先度という誤解を修正）。
+  //   仕様 §2: フルーツは避けたい枠の「グループ分類・定員」表記であり、順位ではない。
   // 変更は3候補提示 (§4)。常識運用: 仕様値の 3 件に絞る。
   return { ok: true, reservationId: r.reservationId, candidates: out.slice(0, 3) };
 }
