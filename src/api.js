@@ -649,17 +649,42 @@ function suggestChangeCandidates(store, p, { at } = {}) {
       day = new Date(day.getTime() + 864e5);
     }
   }
-  // 受講期限の近い順 → 日時順
+  // @why: [2026-12-13] ユーザー指示「できるだけ先生の時間を連続で埋めるように努力してほしい」。
+  //   候補を既存授業に隣接しているほど優先して並べる（断片化を防ぎ、先生の空き時間が
+  //   連続した塊になる。空き時間が長く残る=プライベート・次の生徒の候補に有利）。
+  const lessonStarts = Object.keys(booking.slots).map((k) => {
+    const ms = Date.parse(k.replace('T', 'T') + ':00+09:00');
+    return isNaN(ms) ? null : ms;
+  }).filter(Boolean);
+  const STEP = 30 * 60 * 1000;
+  const adjacency = (slotKey) => {
+    const ms = Date.parse(slotKey.replace('T', 'T') + ':00+09:00');
+    if (isNaN(ms)) return 0;
+    let adj = 0;
+    for (const ls of lessonStarts) {
+      const gap = Math.abs(ls - ms);
+      if (gap === STEP || gap === 60 * 60 * 1000) adj++; // 直前/直後（60分枠の前後に対応）
+      else if (gap <= 3 * STEP) adj += 0.5;              // 1.5時間以内なら準隣接
+    }
+    return adj;
+  };
+  for (const c of out) c.adjacency = adjacency(c.slotKey);
+  // ソート: 既存授業への隣接（連続填充）→ 受講期限が近い生徒 (§4) → 日時順
   out.sort((a, b) => {
+    if (a.adjacency !== b.adjacency) return b.adjacency - a.adjacency;
     const ax = a.ticketExpiresAt || '9999-12-31';
     const bx = b.ticketExpiresAt || '9999-12-31';
     if (ax !== bx) return ax < bx ? -1 : 1;
     return a.datetime < b.datetime ? -1 : 1;
   });
-  // 期限順 → 日時順のみ。フルーツ枠を後回しにするソートは廃止（優先度という誤解を修正）。
-  //   仕様 §2: フルーツは避けたい枠の「グループ分類・定員」表記であり、順位ではない。
-  // 変更は3候補提示 (§4)。常識運用: 仕様値の 3 件に絞る。
-  return { ok: true, reservationId: r.reservationId, candidates: out.slice(0, 3) };
+  // 変更は3候補提示 (§4)。フルーツ定員の現状も添える（生徒側の説明文に使う）。
+  const month = String(r.datetime).slice(0, 7);
+  const fruitQuota = {};
+  for (const f of ['melon','orange','grape','pear']) {
+    const limit = booking.fruitQuota[`${month}|${f}`];
+    if (limit != null) fruitQuota[f] = { used: booking.fruitUsage[`${month}|${f}`] || 0, limit };
+  }
+  return { ok: true, reservationId: r.reservationId, candidates: out.slice(0, 3), fruitQuota };
 }
 // <<< /BLOCK scheduleAssist
 
