@@ -11,6 +11,7 @@ body{margin:0;font-family:system-ui,-apple-system,"Hiragino Sans",sans-serif;bac
 header.app{background:var(--ink);color:#fff;padding:12px 16px;}
 header.app h1{margin:0;font-size:16px;font-weight:600;}
 header.app .next{font-size:13px;margin-top:2px;opacity:.9;}
+.today-label{font-size:12px;font-weight:400;opacity:.85;margin-left:8px;}
 nav.tabs{display:flex;background:var(--card);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5;}
 nav.tabs button{flex:1;min-height:48px;border:0;background:none;font-size:13px;color:var(--sub);border-bottom:3px solid transparent;padding:6px 2px;}
 nav.tabs button[aria-selected="true"]{color:var(--accent);border-bottom-color:var(--accent);font-weight:600;}
@@ -85,7 +86,7 @@ button.act.primary:hover{background:#c1121f;border-color:#c1121f;}
 </head>
 <body>
 <header class="app">
-  <h1>Music Lesson Studio</h1>
+  <h1>Music Lesson Studio <span class="today-label" id="today-label"></span></h1>
   <div class="next" id="nextConfirmed">読み込み中…</div>
 </header>
 <nav class="tabs" role="tablist">
@@ -235,6 +236,10 @@ function applySid(id) {
   loadAll();
 }
 document.addEventListener('DOMContentLoaded', () => {
+  // @why: 生徒が「今は何月何日か」を常に見られるように（実証 [2026-12-13] 指摘）。
+  //   日本の教室なので JST 表記に統一。
+  $('#today-label').textContent = '（本日 ' + new Date().toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: 'long', day: 'numeric', weekday: 'short' }) + '）';
+
   const cand = $('#sid-overlay button[data-sid]');
   if (!cand) return;
   const idInput = $('#sid-input');
