@@ -652,9 +652,17 @@ async function handle(req, res) {
           .replace('{{HINT}}', '🔑 <strong>デモ用パスワード:</strong> 入力欄に自動で入っています。そのまま「ログイン」を押して OK です。')
           .replace('{{PASSWORD_VALUE}}', 'demo1234');
       } else {
+        // @why: [2026-12-13] 教室の先生が何度も入れないため、本人の明示指示で「入力欄に
+        //   パスワードを入れておく」モードを持てるようにした（TEACHER_PREFILL_PASSWORD=1）。
+        //   ⚠ このモードは /login を開ける誰でも（ページのソースから）パスワードを知れる＝
+        //   生徒の氏名・電話が見える状態に戻る。使うのは「先生が入れるようにするまでの一時しのぎ」に限り、
+        //   入れたら変数を消して締める。既定は無効（未設定なら空）。
+        const prefill = process.env.TEACHER_PREFILL_PASSWORD === '1' ? teacherPassword() : '';
         html = html.replace('{{BADGE}}', '先生専用')
-          .replace('{{HINT}}', '教室の先生パスワードを入力してください。パスワードは教室の管理者が設定しています（紛失した場合はサーバの設定を確認してください）。')
-          .replace('{{PASSWORD_VALUE}}', '');
+          .replace('{{HINT}}', prefill
+            ? 'パスワードは入力欄に入っています。そのまま「ログイン」を押してください（この画面を開ける人は誰でも入れます。使い終わったら設定を消してください）。'
+            : '教室の先生パスワードを入力してください。パスワードは教室の管理者が設定しています（紛失した場合はサーバの設定を確認してください）。')
+          .replace('{{PASSWORD_VALUE}}', prefill.replace(/"/g, '&quot;'));
       }
       const nonce = require('node:crypto').randomBytes(16).toString('base64');
       html = html.replace(/<script/gi, '<script nonce="' + nonce + '"');

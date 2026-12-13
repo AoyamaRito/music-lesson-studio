@@ -19,7 +19,7 @@ const auth = require('../src/auth');
 // >>> BLOCK helpers type=function
 function tmpData() { return fs.mkdtempSync(path.join(os.tmpdir(), 'ms-auth-')); }
 
-const ENV_KEYS = ['MusicStudio_DATA', 'TEACHER_PASSWORD', 'AUTH_STRICT', 'DEMO_MODE', 'SESSION_SECRET', 'NODE_ENV', 'RAILWAY_ENVIRONMENT'];
+const ENV_KEYS = ['MusicStudio_DATA', 'TEACHER_PASSWORD', 'AUTH_STRICT', 'DEMO_MODE', 'SESSION_SECRET', 'NODE_ENV', 'RAILWAY_ENVIRONMENT', 'TEACHER_PREFILL_PASSWORD'];
 
 /** 本番相当（AUTH_STRICT=1）でサーバを立てる。UI は同じ、認証だけ厳格 */
 async function withStrictServer(fn, { password = 'pw-for-test-1234', env = {} } = {}) {
@@ -487,3 +487,18 @@ test('no-JS のフォーム送信（urlencoded）でも先生ログインでき�
   });
 });
 // <<< /BLOCK nojs
+
+// >>> BLOCK prefill type=module
+test('TEACHER_PREFILL_PASSWORD=1 のときだけ入力欄にパスワードが入る（既定は空）', async () => {
+  await withStrictServer(async (base) => {
+    const off = await (await fetch(`${base}/login`)).text();
+    assert.match(off, /value=""/, '既定では入れない');
+    assert.doesNotMatch(off, /pw-for-test-1234/);
+  });
+  await withStrictServer(async (base) => {
+    const on = await (await fetch(`${base}/login`)).text();
+    assert.match(on, /value="pw-for-test-1234"/, '明示時のみ入れる');
+    assert.match(on, /誰でも入れます/, '危険を画面にも書く');
+  }, { env: { TEACHER_PREFILL_PASSWORD: '1' } });
+});
+// <<< /BLOCK prefill
