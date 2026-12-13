@@ -17,6 +17,14 @@ function tmpData() {
 // <<< /BLOCK tmpData
 
 // >>> BLOCK withServer type=function
+// @why: [2026-12-13] 先生ゲートは常に有効になった（未設定でも素通ししない）。
+//   テストは「ログイン済みの利用者」を前提にするため、補助 fetch を配る。
+async function loginTeacher(base) {
+  const pw = process.env.TEACHER_PASSWORD || 'demo1234'; // 未設定時は DEMO の既定
+  const r = await fetch(`${base}/api/teacher/login`, { method: 'POST', body: JSON.stringify({ password: pw }) });
+  if (r.status !== 200) throw new Error('teacher login failed: ' + r.status);
+  return r.headers.get('set-cookie').split(';')[0];
+}
 async function withServer(fn) {
   const dataDir = tmpData();
   const prev = process.env.MusicStudio_DATA;
@@ -24,7 +32,10 @@ async function withServer(fn) {
   const server = createServer();
   await new Promise((r) => server.listen(0, r));
   const base = `http://127.0.0.1:${server.address().port}`;
-  try { await fn(base, dataDir); } finally {
+  const cookie = await loginTeacher(base);
+  // 先生APIを叩くヘルパ（Cookie を必ず付ける）
+  const tf = (p, opt = {}) => fetch(base + p, { ...opt, headers: { ...(opt.headers || {}), cookie } });
+  try { await fn(base, dataDir, tf, cookie); } finally {
     server.close();
     if (prev === undefined) delete process.env.MusicStudio_DATA; else process.env.MusicStudio_DATA = prev;
   }
@@ -33,8 +44,12 @@ async function withServer(fn) {
 // >>> BLOCK section_4 type=module
 
 test('GET /teacher でHTMLが200・/ も同一HTMLを返す', async () => {
-  await withServer(async (base) => {
-    const res = await fetch(`${base}/teacher`);
+  await withServer(async (base, dataDir, tf, cookie) => {
+    // 未ログインはログイン画面（PII を返さない）
+    const anon = await fetch(`${base}/teacher`);
+    assert.equal(anon.status, 200);
+    assert.match(await anon.text(), /先生ログイン/);
+    const res = await fetch(`${base}/teacher`, { headers: { cookie } });
     assert.equal(res.status, 200);
     const html = await res.text();
     assert.match(html, /講師 先生画面/);
@@ -44,8 +59,8 @@ test('GET /teacher でHTMLが200・/ も同一HTMLを返す', async () => {
 });
 
 test('GET /api/teacher/state が5画面データを返す（ダッシュボード・承認待ち・残数・請求・マスタ）', async () => {
-  await withServer(async (base) => {
-    const res = await fetch(`${base}/api/teacher/state`);
+  await withServer(async (base, dataDir, tf) => {
+    const res = await tf(`/api/teacher/state`);
     assert.equal(res.status, 200);
     const s = await res.json();
     assert.ok(Array.isArray(s.dashboard.todayLessons));
@@ -58,13 +73,13 @@ test('GET /api/teacher/state が5画面データを返す（ダッシュボー�
 });
 
 test('POST confirm-all で未確認が一括実施されイベントに刻まれる', async () => {
-  await withServer(async (base, dataDir) => {
+  await withServer(async (base, dataDir, tf) => {
     // 期待件数は実行時刻に依存する（シードの「今日17:00」レッスンが終了済みかは時計次第）。
     // 事前にサーバの未確認一覧から件数を取り、その件数が一括実施されることを検証する。
-    const before = await (await fetch(`${base}/api/teacher/state`)).json();
+    const before = await (await tf(`/api/teacher/state`)).json();
     const expected = before.dashboard.unconfirmed.length;
     assert.ok(expected >= 1);
-    const r1 = await fetch(`${base}/api/teacher/confirm-all`, { method: 'POST', body: '{}' });
+    const r1 = await tf(`/api/teacher/confirm-all`, { method: 'POST', body: '{}' });
     assert.equal(r1.status, 200);
     const out = await r1.json();
     assert.equal(out.executed, expected);
@@ -76,14 +91,14 @@ test('POST confirm-all で未確認が一括実施されイベントに刻まれ
 });
 
 test('approve → 承認+確定のイベントが刻まれる / reject は消化なし', async () => {
-  await withServer(async (base, dataDir) => {
-    const state = await (await fetch(`${base}/api/teacher/state`)).json();
+  await withServer(async (base, dataDir, tf) => {
+    const state = await (await tf(`/api/teacher/state`)).json();
     const sub = state.pendingApprovals[0];
     const cid = sub.candidates[0].candidateId;
-    const r = await fetch(`${base}/api/teacher/approve`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ submissionId: sub.submissionId, candidateIds: [cid], minutes: 60 }),
-    });
+    const r = await tf(`/api/teacher/approve`, {
+         method: 'POST', headers: { 'Content-Type': 'application/json' },
+         body: JSON.stringify({ submissionId: sub.submissionId, candidateIds: [cid], minutes: 60 }),
+       });
     assert.equal(r.status, 200);
     const store = new EventStore(path.join(dataDir, 'events.jsonl'));
     assert.ok(store.allEvents().some((e) => e.type === 'RESERVATION_APPROVED'));
@@ -92,23 +107,23 @@ test('approve → 承認+確定のイベントが刻まれる / reject は消化
 });
 
 test('payment → PAYMENT 冪等（同一 providerTxId は拒否）/ receipt 発行 / PII はイベントに刻まれない', async () => {
-  await withServer(async (base, dataDir) => {
-    const state = await (await fetch(`${base}/api/teacher/state`)).json();
+  await withServer(async (base, dataDir, tf) => {
+    const state = await (await tf(`/api/teacher/state`)).json();
     const inv = state.invoices[0];
-    const ok = await fetch(`${base}/api/teacher/payment`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ invoiceId: inv.invoiceId, amount: 16000, providerTxId: 'TX-TEST-1', method: 'card' }),
-    });
+    const ok = await tf(`/api/teacher/payment`, {
+         method: 'POST', headers: { 'Content-Type': 'application/json' },
+         body: JSON.stringify({ invoiceId: inv.invoiceId, amount: 16000, providerTxId: 'TX-TEST-1', method: 'card' }),
+       });
     assert.equal(ok.status, 200);
-    const dup = await fetch(`${base}/api/teacher/payment`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ invoiceId: inv.invoiceId, amount: 16000, providerTxId: 'TX-TEST-1' }),
-    });
+    const dup = await tf(`/api/teacher/payment`, {
+         method: 'POST', headers: { 'Content-Type': 'application/json' },
+         body: JSON.stringify({ invoiceId: inv.invoiceId, amount: 16000, providerTxId: 'TX-TEST-1' }),
+       });
     assert.equal(dup.status, 500); // 冪等キー重複は拒否
-    const rc = await fetch(`${base}/api/teacher/receipt`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ invoiceId: inv.invoiceId }),
-    });
+    const rc = await tf(`/api/teacher/receipt`, {
+         method: 'POST', headers: { 'Content-Type': 'application/json' },
+         body: JSON.stringify({ invoiceId: inv.invoiceId }),
+       });
     assert.equal(rc.status, 200);
     // PII 規約: イベントログに氏名・電話が含まれない
     const raw = fs.readFileSync(path.join(dataDir, 'events.jsonl'), 'utf8');
@@ -227,9 +242,9 @@ test('push-subscribe が master.json に永続化される（イベントには�
 
 test('先生ログインゲート: TEACHER_PASSWORD 設定時は /teacher がログイン画面・正しいパスワードで最新TODO', async () => {
   await withServer(async (base, dataDir) => {
-    // 未設定ならゲートなし（既存テスト互換）
+    // @why: 方針変更（2026-12-13）。未設定でもゲートは開かない＝素通しで PII を出さない。
     const open = await fetch(`${base}/teacher`);
-    assert.match(await open.text(), /講師 先生画面/);
+    assert.match(await open.text(), /先生ログイン/);
 
     // ゲートON
     process.env.TEACHER_PASSWORD = 'demo1234';

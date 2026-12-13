@@ -229,11 +229,37 @@ function showStudentLogin() {
   //   「見えているが押せないボタン」を作らない=遮蔽ゼロ。ログイン後に復元する。
   document.querySelectorAll('header.app, nav.tabs, main, footer').forEach((el) => el.classList.add('pre-login-hide'));
 }
+// @why: [2026-12-13] 画面は生徒IDをどこにも送っていなかった（実バグ: 選択しても全APIが401）。
+//   かつサーバは x-student-id ヘッダの自己申告を信じていた（＝他人になれる）。
+//   ID選択の UI はそのままに、ログイン API で「サーバが発行した署名トークン（Cookie）」を受け取る。
+//   以後のリクエストは Cookie で本人が決まるので、ヘッダを偽装しても他人になれない。
+let loginSeq = 0;
+async function loginAs(id) {
+  const r = await fetch('/api/login', {
+    method: 'POST', credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ studentId: id, code: sessionStorage.getItem('demoCode') || undefined }),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { const e = new Error(j.error || ('HTTP ' + r.status)); e.code = j.error; throw e; }
+  return j;
+}
 function applySid(id) {
-  SID = id; localStorage.setItem('demoSid', id);
-  const ov = $('#sid-overlay'); if (ov) ov.style.display = 'none';
-  document.querySelectorAll('.pre-login-hide').forEach((el) => el.classList.remove('pre-login-hide'));
-  loadAll();
+  const seq = ++loginSeq;
+  loginAs(id).then(() => {
+    if (seq !== loginSeq) return;
+    SID = id; localStorage.setItem('demoSid', id);
+    const err = $('#sid-err'); if (err) err.textContent = '';
+    const ov = $('#sid-overlay'); if (ov) ov.style.display = 'none';
+    document.querySelectorAll('.pre-login-hide').forEach((el) => el.classList.remove('pre-login-hide'));
+    loadAll();
+  }).catch((e) => {
+    const err = $('#sid-err');
+    if (!err) return;
+    err.textContent = e.code === 'CODE_REQUIRED' || e.code === 'WRONG_CODE'
+      ? 'この教室ではパスワードが必要です（先生から配布されたリンクを使ってください）'
+      : e.code === 'UNKNOWN_STUDENT' ? 'その生徒IDは登録されていません' : 'ログインできませんでした（' + (e.code || e.message) + '）';
+  });
 }
 document.addEventListener('DOMContentLoaded', () => {
   // @why: 生徒が「今は何月何日か」を常に見られるように（実証 [2026-12-13] 指摘）。
@@ -253,6 +279,14 @@ document.addEventListener('DOMContentLoaded', () => {
     applySid(v);
   });
   idInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#sid-submit').click(); });
+
+  // @why: 保存済みIDがあれば黙って再ログインする（デモの操作感を変えない: 毎回IDを打たせない）。
+  //   署名 Cookie が生きていれば /api/login すら不要なので、まず状態を読む。
+  const saved = loadSid();
+  if (saved) {
+    api('/api/me').then(() => { SID = saved; $('#sid-overlay').style.display = 'none'; loadAll(); })
+      .catch(() => applySid(saved));
+  }
 });
 
 // @why: 講師・生徒の両画面で同一仕様の共通部品（DOM取得/API呼び出し/XSSエスケープ/日時整形/トースト）。

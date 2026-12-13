@@ -332,10 +332,86 @@ function apiReceipt(body) {
 // 生徒 API（api-docs.md 契約）。// Q-xx: 認証は今回スコープ外のため、studentId を
 // ヘッダ x-student-id / クエリ ?studentId= / ボディ .studentId のいずれかで受け取る仮実装。
 const api = require('./api');
+const auth = require('./auth');
+
+// >>> BLOCK authpolicy type=function
+// @why: [2026-12-13] 認証の既定を「閉じる」側へ倒す。UI は変えず、画面の代わりに署名で守る。
+//   - 先生ログインは常に有効。TEACHER_PASSWORD 未設定なら起動時に一度だけ鍵を発行してログに出す
+//     （素通しにしない）。デモ配布用に `DEMO_MODE=1` のときだけ従来の demo1234 を使う。
+//   - 生徒の身元は署名付きトークン（Cookie か x-student-token）。`x-student-id` だけの本人申告は
+//     DEMO_MODE=1 のときだけ許す（本番では 401 NEED_LOGIN）。
+// DEMO_MODE: 画面が ID だけで入れる（従来のデモ挙動）。本番（NODE_ENV=production）や
+// AUTH_STRICT=1 では既定で無効＝ID の自己申告では入れない。
+// @why: 本番判定は NODE_ENV だけに頼らない。Railway は NODE_ENV を設定しないことがあり、
+//   「本番なのに DEMO 扱い＝ID の自己申告で他人になれる」に戻る（実際にその構成だった）。
+function isStrict() {
+  return process.env.AUTH_STRICT === '1'
+    || process.env.NODE_ENV === 'production'
+    || process.env.RAILWAY_ENVIRONMENT === 'production';
+}
+// @why: 判定は関数にする（モジュール読み込み時に固定すると、テストや再起動なしの環境変更で
+//   デモのまま＝穴が開いたままになる。実測: 厳格モードのテストが 200 を返していた）。
+function isDemo() { return process.env.DEMO_MODE === '1' || !isStrict(); }
+const TEACHER_TTL = 12 * 3600;
+const STUDENT_TTL = 7 * 24 * 3600;
+
+function isHttps(req) {
+  return String(req.headers['x-forwarded-proto'] || '').includes('https') || Boolean(process.env.PUBLIC_URL && process.env.PUBLIC_URL.startsWith('https'));
+}
+
+function teacherPassword() {
+  if (process.env.TEACHER_PASSWORD) return process.env.TEACHER_PASSWORD;
+  if (isDemo()) return 'demo1234';
+  // 未設定＝設定漏れ。素通しにせず、初回に生成した値を data/teacher-password（0600）へ保存して使う。
+  // @why: 毎起動で変わると先生が入れない。ファイルに残せば「読める人だけが入れる」を保てる。
+  const file = path.join(dataDir(), 'teacher-password');
+  try {
+    const cur = fs.readFileSync(file, 'utf8').trim();
+    if (cur.length >= 12) return cur;
+  } catch { /* 無ければ作る */ }
+  const pw = require('crypto').randomBytes(12).toString('base64url');
+  fs.mkdirSync(dataDir(), { recursive: true });
+  fs.writeFileSync(file, pw + '\n', { mode: 0o600 });
+  try { fs.chmodSync(file, 0o600); } catch { /* umask 次第 */ }
+  console.warn('[auth] TEACHER_PASSWORD 未設定: ' + file + ' に生成しました（環境変数で上書き可）');
+  return pw;
+}
+
+// @why: 試行制限はサーバーインスタンス毎に持つ。モジュール共有にすると、テストのように
+//   同一IPから何度も起動する環境で「前のサーバーの失敗」が新しいサーバーを巻き込む。
+let loginLimiter = new auth.RateLimiter({ max: 5, windowMs: 60_000 });
+function resetLimiter() { loginLimiter = new auth.RateLimiter({ max: 5, windowMs: 60_000 }); }
+
+function clientKey(req) {
+  return String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress || 'unknown';
+}
+
+/** 先生セッションの検証（署名・期限・role）。偽造 Cookie はここで落ちる */
+function teacherSession(req) {
+  const t = auth.cookiesOf(req).teacher_session;
+  if (!t) return null;
+  const p = auth.verify(t, auth.secretOf(dataDir()));
+  return p && p.role === 'teacher' ? p : null;
+}
+
+/** 生徒セッション（Cookie かヘッダか ?token=）。sid を返す。他人の ID を名乗る経路はここに無い */
+function studentSession(req, url) {
+  const t = auth.cookiesOf(req).student_session
+    || req.headers['x-student-token']
+    || url.searchParams.get('token');
+  if (!t) return null;
+  const p = auth.verify(String(t), auth.secretOf(dataDir()));
+  return p && p.role === 'student' && p.sid ? p.sid : null;
+}
 
 function studentIdOf(req, url, body) {
-  return req.headers['x-student-id'] || url.searchParams.get('studentId') || (body && body.studentId) || null;
+  // 署名付きの身元が最優先（ヘッダの自己申告より強い）
+  const fromToken = studentSession(req, url);
+  if (fromToken) return fromToken;
+  if (isDemo()) return req.headers['x-student-id'] || url.searchParams.get('studentId') || (body && body.studentId) || null;
+  return null;
 }
+// <<< /BLOCK authpolicy
 
 async function handle(req, res) {
   const url = new URL(req.url, 'http://localhost');
@@ -350,27 +426,67 @@ async function handle(req, res) {
   };
   try {
     // ---- 先生ログイン（デモ） ----
-    // TEACHER_PASSWORD が設定されているときだけ認証ゲートが有効（テスト/ローカル開発は素通し）。
-    // @why: 先生画面には生徒の氏名・電話（PII）が表示されるため、URL を知っているだけでは開けないようにする。
-    //   本番は Railway の環境変数 TEACHER_PASSWORD でパスワードを設定。デモ配布用に画面に初期値 demo1234 を表示。
-    const demoPw = process.env.TEACHER_PASSWORD || null;
-    const DEMO_COOKIE = 'teacher_demo';
-    const cookieOf = (req) => Object.fromEntries(String(req.headers.cookie || '').split(';').filter(Boolean).map((c) => {
-      const i = c.indexOf('='); return [c.slice(0, i).trim(), decodeURIComponent(c.slice(i + 1).trim())];
-    }));
-    const teacherAuthed = demoPw ? cookieOf(req)[DEMO_COOKIE] === 'demo-session' : true;
+    // 先生セッション（署名付き）。旧実装は固定文字列 Cookie 'teacher_demo=demo-session' で、
+    // @why: [2026-12-13] 1行の偽 Cookie で PII が全部取れた（実測）。署名と期限で本人性を担保する。
+    //   ゲートは常に有効（未設定でも素通しにしない）。
+    const session = teacherSession(req);
+    const teacherAuthed = Boolean(session);
     const guardTeacher = () => sendJson(res, 401, { error: 'AUTH_REQUIRED' });
 
     if (req.method === 'POST' && p === '/api/teacher/login') {
+      const key = clientKey(req);
+      if (!loginLimiter.allow(key)) return sendJson(res, 429, { error: 'TOO_MANY_ATTEMPTS' });
       const body = await readBody(req);
-      if (String(body.password || '') === String(demoPw)) {
+      if (auth.passwordEquals(body.password, teacherPassword())) {
+        loginLimiter.reset(key);
+        const now = Math.floor(Date.now() / 1000);
+        const token = auth.sign({ role: 'teacher', exp: now + TEACHER_TTL, iat: now }, auth.secretOf(dataDir()));
         res.writeHead(200, {
           'Content-Type': 'application/json; charset=utf-8',
-          'Set-Cookie': `${DEMO_COOKIE}=demo-session; Path=/; HttpOnly; SameSite=Lax; Max-Age=43200`,
+          'Set-Cookie': auth.cookie({ name: 'teacher_session', value: token, maxAgeSec: TEACHER_TTL, secure: isHttps(req) }),
         });
         return res.end(JSON.stringify({ ok: true }));
       }
       return sendJson(res, 401, { error: 'WRONG_PASSWORD' });
+    }
+    if (req.method === 'POST' && p === '/api/teacher/logout') {
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Set-Cookie': auth.cookie({ name: 'teacher_session', value: '', maxAgeSec: 0, secure: isHttps(req), clear: true }),
+      });
+      return res.end(JSON.stringify({ ok: true }));
+    }
+    // 生徒ログイン（ID のみ。本番はパスワード/配布コードに差し替える前提の最小実装）
+    // @why: 署名付きトークンを発行することで、以後のリクエストは「ヘッダの自己申告」でなく
+    //   このサーバが発行した身元になる（他人の ID を打っても他人になれない…のは ID のみ方式の限界。
+    //   DEMO_MODE 以外では本人確認手段が入るまで既定で閉じる）。
+    if (req.method === 'POST' && p === '/api/login') {
+      const body = await readBody(req);
+      const sid = String(body.studentId || '').trim();
+      const key = clientKey(req);
+      if (!sid) return sendJson(res, 400, { error: 'STUDENT_ID_REQUIRED' });
+      // @why: 本番で ID だけで発行すると、ID を知る誰でもその生徒になれる（穴そのもの）。
+      //   厳格モードでは「本人だけが持つ配布コード」か、先生が発行する署名リンクを使う。
+      if (!isDemo() && !body.code) return sendJson(res, 403, { error: 'CODE_REQUIRED' });
+      if (!loginLimiter.allow(key, Date.now())) return sendJson(res, 429, { error: 'TOO_MANY_ATTEMPTS' });
+      const master = loadMaster();
+      const s = (master.students || []).find((x) => x.studentId === sid);
+      // 実在する生徒だけに発行する（存在するIDを総当たりで探すのは制限で抑える）
+      if (!s) return sendJson(res, 401, { error: 'UNKNOWN_STUDENT' });
+      if (s.status && s.status !== 'ACTIVE') return sendJson(res, 403, { error: 'STUDENT_INACTIVE' });
+      if (!isDemo()) {
+        const want = s.codeHash || null;
+        const got = want ? require('crypto').createHash('sha256').update(String(body.code), 'utf8').digest('hex') : null;
+        if (!want || !got || !auth.passwordEquals(got, want)) return sendJson(res, 401, { error: 'WRONG_CODE' });
+      }
+      loginLimiter.reset(key);
+      const now = Math.floor(Date.now() / 1000);
+      const token = auth.sign({ role: 'student', sid, exp: now + STUDENT_TTL, iat: now }, auth.secretOf(dataDir()));
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Set-Cookie': auth.cookie({ name: 'student_session', value: token, maxAgeSec: STUDENT_TTL, secure: isHttps(req) }),
+      });
+      return res.end(JSON.stringify({ ok: true, token }));
     }
     if (req.method === 'GET' && (p === '/login' || p === '/teacher-login')) {
       return teacherAuthed ? res.writeHead(302, { Location: '/teacher' }).end() : serve('login.html');
@@ -379,7 +495,29 @@ async function handle(req, res) {
     if (req.method === 'GET' && p === '/teacher') {
       return teacherAuthed ? serve('teacher.html') : serve('login.html'); // 未ログインはログイン画面
     }
+    // 先生が生徒ごとの署名リンクを発行する（本番の生徒ログイン経路。パスワード配布が要らない）
+    if (req.method === 'POST' && p === '/api/teacher/student-link') {
+      if (!teacherAuthed) return guardTeacher();
+      const body = await readBody(req);
+      const sid = String(body.studentId || '').trim();
+      const master = loadMaster();
+      if (!(master.students || []).some((x) => x.studentId === sid)) return sendJson(res, 404, { error: 'UNKNOWN_STUDENT' });
+      const now = Math.floor(Date.now() / 1000);
+      const token = auth.sign({ role: 'student', sid, exp: now + STUDENT_TTL, iat: now }, auth.secretOf(dataDir()));
+      return sendJson(res, 200, { studentId: sid, url: '/student?s=' + encodeURIComponent(token), token, expiresIn: STUDENT_TTL });
+    }
     if (req.method === 'GET' && p === '/student') { // 生徒画面（teacher と同様の静的配信）
+      // @why: 配布リンク（?s=<署名>）で開いた場合は Cookie にして URL からトークンを消す。
+      //   URL に残すとスクショ・共有・Referer で漏れる。
+      const t = url.searchParams.get('s');
+      if (t) {
+        const q = auth.verify(t, auth.secretOf(dataDir()));
+        if (q && q.role === 'student' && q.sid) {
+          res.setHeader('Set-Cookie', auth.cookie({ name: 'student_session', value: t, maxAgeSec: STUDENT_TTL, secure: isHttps(req) }));
+          res.writeHead(302, { Location: '/student' });
+          return res.end();
+        }
+      }
       return serve('student.html');
     }
     if (req.method === 'GET' && p === '/api/teacher/state') {
@@ -574,6 +712,7 @@ async function handleStudentApi(req, res, url, p) {
 // >>> BLOCK serverMain type=function
 function createServer() {
   seedIfEmpty();
+  resetLimiter();
   return http.createServer(handle);
 }
 
