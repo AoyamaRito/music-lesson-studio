@@ -655,9 +655,13 @@ function renderSlotMap() {
       const cells = ls.length
         ? ls.map((r) => `<div style="font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${String(r.datetime).slice(11,16)} ${esc(r.studentName || r.studentId)}</div>`).join('')
         : '<div style="color:var(--ink-3);font-size:11px;">—</div>';
-      // ぬりえの結果（設定済み枠のフルーツ絵文字。時刻付き・時刻順）
-      const av = (availByDay[dd] || []).sort((a, b) => a.time < b.time ? -1 : 1)
-        .map((x) => `<span style="font-size:11px;" title="${x.time} ${x.st}">${FRUIT_MARK[x.st]}</span>`).join('');
+      // ぬりえの結果（未設定の枠は実質 🟢 オープンなので、見え方を実態に合わせる）。
+      // @why: [2026-12-13] ユーザー指摘「最初は全部グリーンなわけで」— 何も塗っていない月も
+      //   カレンダー上で「開いている」ことが分かるように、未設定枠も 🟢 として表示する。
+      const av = SLOT_TIMES.map((t) => {
+        const found = (availByDay[dd] || []).find((x) => x.time === t);
+        return { time: t, st: found ? found.st : 'open' };
+      }).map((x) => `<span style="font-size:11px;" title="${x.time} ${x.st}">${FRUIT_MARK[x.st]}</span>`).join('');
       const avLine = av ? `<div style="margin-top:2px;">${av}</div>` : '';
       html += `<td style="border:1px solid var(--line);padding:4px;vertical-align:top;${isToday ? 'background:var(--accent-soft);font-weight:700;' : ''}"><div style="font-weight:${isToday ? '700' : '500'};">${day}${isToday ? '<span style="font-size:10px;"> 今日</span>' : ''}</div>${cells}${avLine}</td>`;
       if ((lead + day) % 7 === 0 && day < dim) html += '</tr><tr>';
