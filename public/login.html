@@ -54,9 +54,12 @@
        「押したのに通らない」＝先生がログインできない状態になっていた（実測）。
        デモの案内はデモ運用のときだけサーバが差し込む（本番では出さない・入力欄も空）。 -->
   <div class="hint" id="hint">{{HINT}}</div>
-  <form id="login-form">
+  <!-- @why: [2026-12-13] JS が動かない環境（古いブラウザ・拡張・CSP 事故）でも入れるように、
+       通常のフォーム送信でも成立させる。サーバは urlencoded を受けて 303 で /teacher へ返す。
+       JS が動く場合は下のスクリプトが preventDefault するので表示は今まで通り。 -->
+  <form id="login-form" method="post" action="/api/teacher/login">
     <label for="password">パスワード</label>
-    <input id="password" type="password" autocomplete="current-password" value="{{PASSWORD_VALUE}}" placeholder="先生パスワード" min="1">
+    <input id="password" name="password" type="password" autocomplete="current-password" value="{{PASSWORD_VALUE}}" placeholder="先生パスワード" min="1">
     <button type="submit">ログイン</button>
     <div class="err" id="err"></div>
   </form>

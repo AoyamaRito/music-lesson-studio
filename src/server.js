@@ -100,7 +100,21 @@ function readBody(req) {
     });
     req.on('end', () => {
       if (tooLarge) { const e = new api.ApiError('PAYLOAD_TOO_LARGE', `本文が大きすぎる（上限 ${MAX_BODY} バイト）`); e.status = 413; return reject(e); }
-      try { resolve(b ? JSON.parse(b) : {}); } catch (e) { reject(e); }
+      try { resolve(b ? JSON.parse(b) : {}); } catch (e) {
+        // @why: [2026-12-13] 画面の JS が動かない環境（古いブラウザ・拡張・CSP 事故）では
+        //   通常のフォーム送信（application/x-www-form-urlencoded）しか届かない。
+        //   JSON として読めない本文はフォームとして解釈し、no-JS でもログインできるようにする。
+        try {
+          const o = {};
+          for (const kv of String(b).split('&')) {
+            if (!kv) continue;
+            const i = kv.indexOf('=');
+            const k = decodeURIComponent((i < 0 ? kv : kv.slice(0, i)).replace(/\+/g, ' '));
+            o[k] = i < 0 ? '' : decodeURIComponent(kv.slice(i + 1).replace(/\+/g, ' '));
+          }
+          resolve(Object.keys(o).length ? o : {});
+        } catch (e2) { reject(e); }
+      }
     });
     req.on('error', reject);
   });
@@ -545,10 +559,14 @@ async function handle(req, res) {
         audit('LOGIN_OK', { role: 'teacher', host: hostOf(req) }, '先生ログイン成立');
         const now = Math.floor(Date.now() / 1000);
         const token = auth.sign({ role: 'teacher', exp: now + TEACHER_TTL, iat: now }, auth.secretOf(dataDir()));
-        res.writeHead(200, {
-          'Content-Type': 'application/json; charset=utf-8',
-          'Set-Cookie': auth.cookie({ name: 'teacher_session', value: token, maxAgeSec: TEACHER_TTL, secure: isHttps(req) }),
-        });
+        const cookie = auth.cookie({ name: 'teacher_session', value: token, maxAgeSec: TEACHER_TTL, secure: isHttps(req) });
+        // @why: [2026-12-13] 画面の JS が動かない環境では通常のフォーム送信で来る。ブラウザは
+        //   JSON を表示してしまうので、フォーム送信のときは 303 で画面へ戻す（Cookie は同じもの）。
+        if (String(req.headers['content-type'] || '').includes('urlencoded')) {
+          res.writeHead(303, { Location: '/teacher', 'Set-Cookie': cookie });
+          return res.end();
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Set-Cookie': cookie });
         return res.end(JSON.stringify({ ok: true }));
       }
       if (!loginLimiter.allow(key)) { audit('LOGIN_THROTTLED', { role: 'teacher', host: hostOf(req) }, '試行過多'); return sendJson(res, 429, { error: 'TOO_MANY_ATTEMPTS' }); }

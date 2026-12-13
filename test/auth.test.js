@@ -464,3 +464,26 @@ test('5回外した後でも、正しいパスワードは通る（外れだけ�
   });
 });
 // <<< /BLOCK lockout
+
+// >>> BLOCK nojs type=module
+// 画面の JS が動かない環境でも入れるように、通常のフォーム送信でも成立させる
+test('no-JS のフォーム送信（urlencoded）でも先生ログインでき、303 で画面へ戻る', async () => {
+  await withStrictServer(async (base) => {
+    const form = (pw) => fetch(`${base}/api/teacher/login`, {
+      method: 'POST', redirect: 'manual',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: `password=${encodeURIComponent(pw)}`,
+    });
+    const bad = await form('nope');
+    assert.equal(bad.status, 401);
+
+    const ok = await form('pw-for-test-1234');
+    assert.equal(ok.status, 303);
+    assert.equal(ok.headers.get('location'), '/teacher');
+    const cookie = ok.headers.get('set-cookie').split(';')[0];
+    const page = await fetch(`${base}/teacher`, { headers: { cookie } });
+    assert.equal(page.status, 200);
+    assert.match(await page.text(), /講師 先生画面/);
+  });
+});
+// <<< /BLOCK nojs
