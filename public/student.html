@@ -47,6 +47,7 @@ button.act.primary{background:var(--accent);color:#fff;border-color:var(--accent
 .cand-list li{display:flex;justify-content:space-between;align-items:center;padding:6px 0;}
 .cand-list input[type="datetime-local"]{min-height:44px;font-size:14px;border:1px solid var(--line);border-radius:8px;padding:6px;max-width:100%;}
 .hidden{display:none;}
+.pre-login-hide{display:none!important;} /* @why: 未ログイン時は本体を隠す（overlay 盖しではなく消す=遮蔽ゼロ） */
 footer{font-size:11px;color:var(--sub);text-align:center;padding:8px;}
 
 /* ==========================================================
@@ -223,14 +224,14 @@ function loadSid() {
 function showStudentLogin() {
   const ov = $('#sid-overlay'); if (!ov) return;
   ov.style.display = 'flex';
-  // @why: モーダル表示中は背後のUIを inert（操作不能・支援技術からも隠す）にする。
-  //   モーダルの下のボタンが「押せるように見えて押せない」状態をなくす（yui 指摘の遮蔽解消）。
-  document.querySelectorAll('header.app, nav.tabs, main, footer').forEach((el) => el.setAttribute('inert', ''));
+  // @why: 未ログイン時は本体を非表示にする（overlay で盖さない）。モーダル下に
+  //   「見えているが押せないボタン」を作らない=遮蔽ゼロ。ログイン後に復元する。
+  document.querySelectorAll('header.app, nav.tabs, main, footer').forEach((el) => el.classList.add('pre-login-hide'));
 }
 function applySid(id) {
   SID = id; localStorage.setItem('demoSid', id);
   const ov = $('#sid-overlay'); if (ov) ov.style.display = 'none';
-  document.querySelectorAll('[inert]').forEach((el) => el.removeAttribute('inert'));
+  document.querySelectorAll('.pre-login-hide').forEach((el) => el.classList.remove('pre-login-hide'));
   loadAll();
 }
 document.addEventListener('DOMContentLoaded', () => {
