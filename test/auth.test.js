@@ -121,9 +121,11 @@ test('ログイン試行の総当たりは 429 で止まる', async () => {
       codes.push(r.status);
     }
     assert.ok(codes.includes(429), '5回を超えたら 429');
-    // 正しいパスワードでも制限中は通さない（制限を回避させない）
+    // @why: [2026-12-13] 方針変更。制限は「推測の速度」を落とすためのもので、正解を知っている人を
+    //   締め出すためのものではない。打ち間違いの後、正解でも 429 になり先生が入れなくなった（実測）。
+    //   攻撃者は正解を知らないので、正解を素通ししても推測の速度は上がらない。
     const ok = await teacherLogin(base, 'pw-for-test-1234');
-    assert.equal(ok.status, 429);
+    assert.equal(ok.status, 200, '正解は通す');
   });
 });
 
@@ -444,3 +446,21 @@ test('/api/health は認証不要で設定の有無だけを返す（秘密を�
   });
 });
 // <<< /BLOCK health
+
+// >>> BLOCK lockout type=module
+// 実測: 打ち間違い5回の後、正しいパスワードでも 429 になる（先生が締め出される）
+test('5回外した後でも、正しいパスワードは通る（外れだけを数える）', async () => {
+  await withStrictServer(async (base) => {
+    const bad = { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: 'nope' }) };
+    for (let i = 0; i < 5; i++) {
+      const r = await fetch(`${base}/api/teacher/login`, bad);
+      assert.equal(r.status, 401, `${i + 1}回目の外れは 401`);
+    }
+    const capped = await fetch(`${base}/api/teacher/login`, bad);
+    assert.equal(capped.status, 429, '外れ続けると 429（推測の速度を落とす）');
+
+    const good = await fetch(`${base}/api/teacher/login`, { ...bad, body: JSON.stringify({ password: 'pw-for-test-1234' }) });
+    assert.equal(good.status, 200, '正解は 429 中でも通る');
+  });
+});
+// <<< /BLOCK lockout

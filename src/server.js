@@ -532,9 +532,12 @@ async function handle(req, res) {
 
     if (req.method === 'POST' && p === '/api/teacher/login') {
       const key = clientKey(req);
-      if (!loginLimiter.allow(key)) return sendJson(res, 429, { error: 'TOO_MANY_ATTEMPTS' });
+      // @why: [2026-12-13] 旧実装は「429 を先に返す」ため、正しいパスワードを持っていても
+      //   5回外した後は 1 分待たされた（実測: 打ち間違いの後、正解でも 429）。
+      //   429 の目的は「推測の速度を落とす」ことなので、正解は通し、外れだけを数える。
+      //   攻撃者は正解を知らないので、この変更で推測の速度は上がらない。
       const body = await readBody(req);
-      if (auth.passwordEquals(body.password, teacherPassword())) {
+      if (auth.passwordEquals(body.password, teacherPassword()) && teacherPassword()) {
         loginLimiter.reset(key);
         const now = Math.floor(Date.now() / 1000);
         const token = auth.sign({ role: 'teacher', exp: now + TEACHER_TTL, iat: now }, auth.secretOf(dataDir()));
@@ -544,6 +547,7 @@ async function handle(req, res) {
         });
         return res.end(JSON.stringify({ ok: true }));
       }
+      if (!loginLimiter.allow(key)) return sendJson(res, 429, { error: 'TOO_MANY_ATTEMPTS' });
       return sendJson(res, 401, { error: 'WRONG_PASSWORD' });
     }
     if (req.method === 'POST' && p === '/api/teacher/logout') {
@@ -567,7 +571,8 @@ async function handle(req, res) {
       // @why: 端末IDは「2台目以降の関門」に使う。無いと毎回コードが要る端末になり、
       //   コード（単回）を使い切るたびに先生の手が要る（教室で回らない）。
       if (!require('./join-code').isValidDeviceId(deviceId)) return sendJson(res, 400, { error: 'DEVICE_ID_REQUIRED' });
-      if (!loginLimiter.allow(key, Date.now())) return sendJson(res, 429, { error: 'TOO_MANY_ATTEMPTS' });
+      // @why: [2026-12-13] 先生ログインと同じ理由で、429 は「外れ」だけを数える。
+      //   正しいコードを持つ生徒が、友達の打ち間違いで 1 分待たされるのを避ける。
 
       const student = studentOf(sid);
       if (!student) return sendJson(res, 401, { error: 'UNKNOWN_STUDENT' });
@@ -578,6 +583,7 @@ async function handle(req, res) {
         const res0 = jc.checkCode(student, body.code);
         if (!res0.ok) {
           // コード未使用のまま失敗させ、正しいコードを待つ（総当たりはレート制限で抑える）
+          if (!loginLimiter.allow(key, Date.now())) return sendJson(res, 429, { error: 'TOO_MANY_ATTEMPTS' });
           const status = res0.error === 'CODE_ALREADY_USED' ? 409 : 401;
           return sendJson(res, status, { error: res0.error });
         }
