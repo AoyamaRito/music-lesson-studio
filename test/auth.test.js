@@ -339,3 +339,90 @@ test('参加コードの発行・端末操作は先生だけ（未ログイン�
   });
 });
 // <<< /BLOCK classroom
+
+// >>> BLOCK audit type=module
+// 精査（2026-12-13）で見つけた3つの穴を固定する
+test('先生 state に参加コードのハッシュを出さない（オフライン総当たりを許さない）', async () => {
+  await withStrictServer(async (base) => {
+    const { cookie } = await teacherLogin(base, 'pw-for-test-1234');
+    const issued = await fetch(`${base}/api/teacher/join-code`, { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ studentId: 'S1' }) });
+    assert.equal(issued.status, 200);
+    const state = await (await fetch(`${base}/api/teacher/state`, { headers: { cookie } })).text();
+    assert.doesNotMatch(state, /joinCodeHash/, 'ハッシュを渡すと 8桁 をオフラインで割られる');
+    const parsed = JSON.parse(state);
+    assert.ok(parsed.students[0].codeIssuedAt, '状態（発行時刻）は見せる');
+  });
+});
+
+test('生徒が任意の冪等キーを送って決済取込を妨害できない（名前空間の汚染）', async () => {
+  await withStrictServer(async (base, dataDir) => {
+    const { cookie } = await teacherLogin(base, 'pw-for-test-1234');
+    const jc = await (await fetch(`${base}/api/teacher/join-code`, { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ studentId: 'S1' }) })).json();
+    const login = await fetch(`${base}/api/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ studentId: 'S1', code: jc.code, deviceId: 'dev-aaaaaaaaaaaaaaaa' }) });
+    const sc = login.headers.get('set-cookie').split(';')[0];
+
+    // 決済取込が使うキーを先取りしようとする
+    const poison = await fetch(`${base}/api/me/gave-up`, { method: 'POST', headers: { cookie: sc, 'content-type': 'application/json' }, body: JSON.stringify({ reason: 'x', idempotencyKey: 'pay:stripe:pi_victim' }) });
+    assert.ok([200, 201].includes(poison.status), `受付は成功する想定: ${poison.status}`);
+
+    // 取込は通る（キーが名前空間で包まれている）
+    const { EventStore, newEventId } = require('../src/events/store');
+    const { EVENT_TYPES } = require('../src/events/schema');
+    const store = new EventStore(path.join(dataDir, 'events.jsonl'));
+    assert.doesNotThrow(() => store.append({ eventId: newEventId(), type: EVENT_TYPES.PAYMENT, occurredAt: new Date().toISOString(), actor: 'system', reason: 'import', payload: { invoiceId: 'INV-x', amount: 1, providerTxId: 'stripe:pi_victim' }, idempotencyKey: 'pay:stripe:pi_victim' }));
+  });
+});
+
+test('HTML に CSP を付け、インライン script だけを nonce で許可する', async () => {
+  await withStrictServer(async (base) => {
+    for (const p of ['/login', '/student', '/teacher']) {
+      const r = await fetch(`${base}${p}`);
+      const csp = r.headers.get('content-security-policy') || '';
+      const html = await r.text();
+      assert.match(csp, /script-src 'self' 'nonce-[A-Za-z0-9+/=]+'/, `${p}: nonce 方式であること`);
+      assert.doesNotMatch(csp, /script-src[^;]*unsafe-inline/, `${p}: インライン script を無条件に許さない`);
+      const nonce = (csp.match(/nonce-([A-Za-z0-9+/=]+)/) || [])[1];
+      assert.ok(nonce, `${p}: nonce がある`);
+      const esc = nonce.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      assert.match(html, new RegExp(`<script nonce="${esc}"`), `${p}: 画面の script に同じ nonce が付く`);
+    }
+  });
+});
+// <<< /BLOCK audit
+
+// >>> BLOCK audit2 type=module
+test('他人の予約IDで変更候補を読めない（所有者照合）', async () => {
+  await withStrictServer(async (base) => {
+    const { cookie } = await teacherLogin(base, 'pw-for-test-1234');
+    const jc = await (await fetch(`${base}/api/teacher/join-code`, { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ studentId: 'S1' }) })).json();
+    const login = await fetch(`${base}/api/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ studentId: 'S1', code: jc.code, deviceId: 'dev-oooooooooooooooo' }) });
+    const sc = login.headers.get('set-cookie').split(';')[0];
+    // シードには S1/S2 の確定予約が入っている
+    const mine = await fetch(`${base}/api/me/change-candidates?reservationId=R-S1-yest`, { headers: { cookie: sc } });
+    assert.equal(mine.status, 200);
+    const other = await fetch(`${base}/api/me/change-candidates?reservationId=R-S2-today`, { headers: { cookie: sc } });
+    assert.equal(other.status, 404, '他人の予約は存在を漏らさず 404');
+  });
+});
+
+test('1MB を超える本文は 413 で理由を返す（接続を黙って切らない）', async () => {
+  await withStrictServer(async (base) => {
+    const { cookie } = await teacherLogin(base, 'pw-for-test-1234');
+    const jc = await (await fetch(`${base}/api/teacher/join-code`, { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ studentId: 'S1' }) })).json();
+    const login = await fetch(`${base}/api/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ studentId: 'S1', code: jc.code, deviceId: 'dev-pppppppppppppppp' }) });
+    const sc = login.headers.get('set-cookie').split(';')[0];
+    const r = await fetch(`${base}/api/me/gave-up`, { method: 'POST', headers: { cookie: sc, 'content-type': 'application/json' }, body: JSON.stringify({ reason: 'a'.repeat(1_100_000) }) });
+    assert.equal(r.status, 413);
+    assert.equal((await r.json()).error, 'PAYLOAD_TOO_LARGE');
+  });
+});
+
+test('data ディレクトリは 700、マスタとイベントは 600（PII を他ユーザーに読ませない）', async () => {
+  await withStrictServer(async (base, dataDir) => {
+    const mode = (p) => fs.statSync(p).mode & 0o777;
+    assert.equal(mode(dataDir), 0o700);
+    assert.equal(mode(path.join(dataDir, 'master.json')), 0o600);
+    assert.equal(mode(path.join(dataDir, 'events.jsonl')), 0o600);
+  });
+});
+// <<< /BLOCK audit2

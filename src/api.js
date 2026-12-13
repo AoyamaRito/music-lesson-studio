@@ -691,7 +691,10 @@ function suggestChangeCandidates(store, p, { at } = {}) {
   if (at && !iso(at)) throw new ApiError('INVALID_INPUT', '実行時刻が不正');
   const { booking } = buildView(store);
   const r = booking.reservations[p.reservationId];
-  if (!r) throw new ApiError('NOT_FOUND', '予約が存在しない');
+  // @why: [2026-12-13] 予約IDは `R-<生徒>-...` の連番で推測できる。所有者を照合しないと
+  //   他人の予約IDを渡して「その人の予定」を候補として読めた（精査で発見）。
+  //   他人のものは NOT_FOUND に寄せる（存在を漏らさない）。
+  if (!r || (p.studentId && r.studentId !== p.studentId)) throw new ApiError('NOT_FOUND', '予約が存在しない');
   if (r.status !== 'CONFIRMED') throw new ApiError('NOT_CHANGEABLE', `確定済み予約のみ変更可（現在: ${r.status}）`);
   const dur = r.minutes * 60 * 1000;
 

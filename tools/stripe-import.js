@@ -232,6 +232,9 @@ function applyRows(rows, { dryRun = false } = {}) {
     }
     const invoiceId = open ? open.invoiceId : filledId;
 
+    // @why: [2026-12-13] 冪等キーの衝突はストアが例外で知らせる。ここで握らないと
+    //   途中まで書いた状態で取込プロセスが落ちる（部分適用）。1行単位で受け止めて報告する。
+    try {
     if (!dryRun) {
       if (!inv) {
         store.append({
@@ -248,6 +251,14 @@ function applyRows(rows, { dryRun = false } = {}) {
         payload: { invoiceId, amount: row.amount, providerTxId, method: 'card' },
         idempotencyKey: `pay:${providerTxId}`,
       });
+    }
+    } catch (e) {
+      if (/冪等キー重複/.test(String(e && e.message))) {
+        result.skipped.push({ id: row.id, studentId: student.studentId, reason: `冪等キー衝突（${providerTxId} は他系が先に使用）` });
+        result.needsAttention += 1;
+        continue;
+      }
+      throw e;
     }
     seen.add(providerTxId);
     result.created += 1;

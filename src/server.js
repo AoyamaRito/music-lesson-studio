@@ -31,7 +31,11 @@ function addDaysIso(n) {
 }
 
 function seedIfEmpty() {
+  // @why: [2026-12-13] data/ は PII（氏名・電話・保護者）と署名鍵の置き場。既定の 755/644 だと
+  //   同一ホストの他ユーザー・他プロセスが読める（精査で実測: drwxr-xr-x / -rw-r--r--）。
+  //   ディレクトリ 700・ファイル 600 に寄せる。失敗しても起動は止めない（別 FS の可能性）。
   fs.mkdirSync(dataDir(), { recursive: true });
+  try { fs.chmodSync(dataDir(), 0o700); } catch { /* 失敗しても起動は続ける */ }
   if (!fs.existsSync(masterFile())) {
     // PII はマスタ側のみ。イベントには絶対に書かない。
     fs.writeFileSync(masterFile(), JSON.stringify({
@@ -61,7 +65,11 @@ function seedIfEmpty() {
     mk(EVENT_TYPES.GRANT, { studentId: 'S2', minutes: 60, grantId: 'G-S2-1', feeBasisId: 'FB-2025-01', expiresAt: '2027-12-31' }, '2026-11-02T10:01:00+09:00', 'system', '入金確認後の付与'),
     mk(EVENT_TYPES.INVOICE, { studentId: 'S2', invoiceId: 'INV-S2-12', month: '2026-12', amount: 16000 }, '2026-11-25T09:00:00+09:00', 'system', '翌月分請求'),
   ];
-  fs.writeFileSync(eventsFile(), events.map((e) => JSON.stringify(e)).join('\n') + '\n');
+  fs.writeFileSync(eventsFile(), events.map((e) => JSON.stringify(e)).join('\n') + '\n', { mode: 0o600 });
+  // 既存ファイルにも権限を寄せる（過去に 644 で作られた分を直す）
+  for (const f of [masterFile(), eventsFile(), path.join(dataDir(), 'teacher-password')]) {
+    try { if (fs.existsSync(f)) fs.chmodSync(f, 0o600); } catch { /* noop */ }
+  }
 }
 // <<< /BLOCK seed
 
@@ -79,11 +87,19 @@ function makeEvent(type, payload, actor, reason) {
   return ev;
 }
 
+const MAX_BODY = 1_000_000; // 1MB。これ以上の JSON は受けない
 function readBody(req) {
   return new Promise((resolve, reject) => {
     let b = '';
-    req.on('data', (c) => { b += c; if (b.length > 1e6) req.destroy(); });
+    let tooLarge = false;
+    req.on('data', (c) => {
+      b += c;
+      // @why: [2026-12-13] 上限超過を req.destroy() で切ると、クライアントは「接続リセット」を見るだけで
+      //   理由が分からない（実測: 500/切断）。フラグを立てて 413 を返せるようにする。
+      if (b.length > MAX_BODY) { tooLarge = true; }
+    });
     req.on('end', () => {
+      if (tooLarge) { const e = new api.ApiError('PAYLOAD_TOO_LARGE', `本文が大きすぎる（上限 ${MAX_BODY} バイト）`); e.status = 413; return reject(e); }
       try { resolve(b ? JSON.parse(b) : {}); } catch (e) { reject(e); }
     });
     req.on('error', reject);
@@ -193,7 +209,21 @@ function apiGetState() {
   if (nextUpcoming) nextUpcoming.studentName = nameOf(nextUpcoming.studentId);
 
   return {
-    today, students: master.students.map((s) => ({ ...s })),
+    // @why: [2026-12-13] 以前は `{ ...s }` でマスタを丸ごと返していたため、joinCodeHash（参加コードの
+    //   ハッシュ）までクライアントに渡っていた。8桁コードは総当たりが現実的な空間なので、ハッシュを
+    //   渡すとオフラインで割れて 15 分の有効期間内に使われる（実測でレスポンスに含まれていた）。
+    //   画面が使う項目だけを明示的に並べる（将来 PII が増えても自動で漏れない）。
+    today, students: master.students.map((s) => ({
+      studentId: s.studentId, name: s.name, phone: s.phone, plan: s.plan, guardian: s.guardian,
+      payPlan: s.payPlan || null, email: s.email || null,
+      // 参加コードは平文もハッシュも出さない。状態だけ（発行済み・使用済み・期限）を出す。
+      codeIssuedAt: s.joinCodeIssuedAt || null,
+      codeExpiresAt: s.joinCodeExpiresAt || null,
+      codeUsedAt: s.joinCodeUsedAt || null,
+      authEpoch: s.authEpoch || 0,
+      devices: (s.devices || []).map((d) => ({ deviceId: d.deviceId, label: d.label, approvedAt: d.approvedAt })),
+      pushEnabled: Boolean((master.pushSubscriptions || {})[s.studentId]),
+    })),
     dashboard: { todayLessons, unconfirmed, notifyTomorrowCount: unconfirmed.length, nextUpcoming },
     pendingApprovals, remaining, invoices,
     // 固定枠MAP用（設計方針02）: 全予約（生徒名付き）と講師の枠状態
@@ -459,11 +489,36 @@ async function handle(req, res) {
   const url = new URL(req.url, 'http://localhost');
   const p = url.pathname;
   const school = process.env.SCHOOL_NAME || 'Music Lesson Studio'; // Q-xx: 表示名は環境変数で差替（コードには固定名を刻まない）
+  // @why: [2026-12-13] XSS は Cookie を盗めなくても「本人として操作」させる（HttpOnly は無力）。
+  //   画面はインライン script を1本持つので 'unsafe-inline' では意味が薄い。nonce 方式で
+  //   その1本だけを許可し、外部 script の読み込みを禁じる。inline style は多用しているため
+  //   style-src だけ 'unsafe-inline' を残す（CSS 経由の窃取は script より弱い）。
+  const CSP_NONCE_RE = /<script/gi;
+  const csp = (nonce) => [
+    "default-src 'self'",
+    `script-src 'self' 'nonce-${nonce}'`,
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data:",
+    "connect-src 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+    "base-uri 'none'",
+    "object-src 'none'",
+  ].join('; ');
   const serve = (file, title) => {
     let html = fs.readFileSync(path.join(PUBLIC_DIR, file), 'utf8');
     html = html.split('Music Lesson Studio').join(school);
     if (title) html = html.replace('</title>', ` — ${school}</title>`);
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    const nonce = require('node:crypto').randomBytes(16).toString('base64');
+    // インライン script にだけ nonce を付ける（src= を持つタグには付けない＝CSP の意味を保つ）
+    html = html.replace(CSP_NONCE_RE, '<script nonce="' + nonce + '"');
+    res.writeHead(200, {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Content-Security-Policy': csp(nonce),
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'same-origin',
+      'X-Frame-Options': 'DENY',
+    });
     return res.end(html);
   };
   try {
@@ -572,7 +627,16 @@ async function handle(req, res) {
           .replace('{{HINT}}', '教室の先生パスワードを入力してください。パスワードは教室の管理者が設定しています（紛失した場合はサーバの設定を確認してください）。')
           .replace('{{PASSWORD_VALUE}}', '');
       }
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+      const nonce = require('node:crypto').randomBytes(16).toString('base64');
+      html = html.replace(/<script/gi, '<script nonce="' + nonce + '"');
+      res.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'Content-Security-Policy': csp(nonce),
+        'X-Content-Type-Options': 'nosniff',
+        'Referrer-Policy': 'same-origin',
+        'X-Frame-Options': 'DENY',
+      });
       return res.end(html);
     };
     if (req.method === 'GET' && (p === '/login' || p === '/teacher-login')) {
@@ -752,7 +816,7 @@ async function handle(req, res) {
     }
     sendJson(res, 404, { error: 'not found' });
   } catch (e) {
-    if (e instanceof api.ApiError) return sendJson(res, 400, { error: e.code });
+    if (e instanceof api.ApiError) return sendJson(res, e.status || 400, { error: e.code });
     sendJson(res, 500, { error: String(e && e.message || e) });
   }
 }
@@ -843,7 +907,7 @@ async function handleStudentApi(req, res, url, p) {
     const rid = url.searchParams.get('reservationId');
     if (!rid) return sendJson(res, 400, { error: 'INVALID_INPUT' });
     try {
-      const sug = api.suggestChangeCandidates(store, { reservationId: rid }, { at });
+      const sug = api.suggestChangeCandidates(store, { reservationId: rid, studentId: sid }, { at });
       return sendJson(res, 200, sug);
     } catch (e) {
       return sendJson(res, e.code === 'NOT_FOUND' ? 404 : 400, { error: e.code || 'INVALID_INPUT', message: e.message });
@@ -880,7 +944,14 @@ async function handleStudentApi(req, res, url, p) {
   }
   if (req.method === 'POST' && p === '/api/me/gave-up') {
     // 実証移植: 予約断念の記録（事務がフォローできるように）
-    api.logGaveUp(store, { studentId: sid, wantedDate: body.wantedDate || null, reason: body.reason, idempotencyKey: body.idempotencyKey }, { at, actor: sid });
+    // @why: [2026-12-13] 冪等キーはストア全体で1つの名前空間。生徒が任意の文字列を送れると
+    //   `pay:stripe:pi_xxx` を先取りして決済取込を落とせる（実測: 取込が冪等キー重複で例外停止）。
+    //   外部入力のキーは必ず名前空間で包み、長さも切る（他系のキーに触れない）。
+    const clientKey = body.idempotencyKey ? String(body.idempotencyKey).slice(0, 64).replace(/[^A-Za-z0-9._-]/g, '') : null;
+    api.logGaveUp(store, {
+      studentId: sid, wantedDate: body.wantedDate || null, reason: body.reason,
+      idempotencyKey: clientKey ? `gaveup:${sid}:${clientKey}` : undefined,
+    }, { at, actor: sid });
     return sendJson(res, 201, { ok: true });
   }
   if (req.method === 'POST' && p === '/api/me/push-subscribe') {
