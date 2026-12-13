@@ -587,12 +587,38 @@ function renderSlotMap() {
     html += '</tr>';
   }
   t.innerHTML = html + '</tbody>';
-  // 月間カレンダー（確定授業の一覧）
+  // 月間カレンダー（週グリッドで月全体を見える化。@why: リストだけだと「カレンダーが出ていない」
+  //   ように見え、初手で月の見通しを掴めなかった（[2026-12-13] ユーザー指摘））
   const cal = $('#slotmap-month-cal'); if (cal) {
-    const rows = (S.reservations || []).filter((r) => r.status === 'CONFIRMED' && String(r.datetime).slice(0, 7) === slotmapMonth)
-      .sort((a, b) => a.datetime < b.datetime ? -1 : 1)
-      .map((r) => `<div class="row" style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--line);"><span>${dt(r.datetime)}〜（${r.minutes}分）</span><span>${esc(r.studentName || r.studentId)}</span></div>`).join('');
-    cal.innerHTML = rows || '<div class="muted" style="padding:8px 0;">この月の確定授業はまだありません</div>';
+    const [y, mo] = slotmapMonth.split('-').map(Number);
+    const first = new Date(Date.UTC(y, mo - 1, 1));
+    const dim = new Date(Date.UTC(y, mo, 0)).getUTCDate();
+    const lead = first.getUTCDay(); // 1日の曜日（日曜=0）
+    const byDay = {};
+    for (const r of (S.reservations || [])) {
+      if (r.status !== 'CONFIRMED' || String(r.datetime).slice(0, 7) !== slotmapMonth) continue;
+      const d = String(r.datetime).slice(8, 10);
+      (byDay[d] ||= []).push(r);
+    }
+    const todayKey = new Date().toLocaleString('sv', { timeZone: 'Asia/Tokyo' }).slice(0, 10);
+    let html = '<table style="width:100%;border-collapse:collapse;font-size:12px;"><thead><tr>'
+      + ['日','月','火','水','木','金','土'].map((w, i) => `<th style="padding:4px;color:${i===0?'var(--danger)':i===6?'#4a6fa5':'var(--ink-3)'};font-weight:600;">${w}</th>`).join('')
+      + '</tr></thead><tbody><tr>';
+    for (let i = 0; i < lead; i++) html += '<td style="border:1px solid var(--line);"></td>';
+    for (let day = 1; day <= dim; day++) {
+      const dd = String(day).padStart(2, '0');
+      const ls = byDay[dd] || [];
+      const isToday = `${slotmapMonth}-${dd}` === todayKey;
+      const cells = ls.length
+        ? ls.map((r) => `<div style="font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${String(r.datetime).slice(11,16)} ${esc(r.studentName || r.studentId)}</div>`).join('')
+        : '<div style="color:var(--ink-3);font-size:11px;">—</div>';
+      html += `<td style="border:1px solid var(--line);padding:4px;vertical-align:top;${isToday ? 'background:var(--accent-soft);font-weight:700;' : ''}"><div style="font-weight:${isToday ? '700' : '500'};">${day}${isToday ? '<span style="font-size:10px;"> 今日</span>' : ''}</div>${cells}</td>`;
+      if ((lead + day) % 7 === 0 && day < dim) html += '</tr><tr>';
+    }
+    const tail = (lead + dim) % 7;
+    if (tail) for (let i = tail; i < 7; i++) html += '<td style="border:1px solid var(--line);"></td>';
+    cal.innerHTML = html + '</tr></tbody></table>'
+      + (Object.keys(byDay).length ? '' : '<div class="muted" style="padding:6px 0;">この月の確定授業はまだありません</div>');
   }
 }
 
