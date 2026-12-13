@@ -46,16 +46,17 @@
 </head>
 <body>
 <div class="card">
-  <span class="badge-demo">デモ版</span>
+  <span class="badge-demo" id="badge">{{BADGE}}</span>
   <h1>♪ 先生ログイン</h1>
   <p class="sub">講師（先生）専用の管理画面です。<br>生徒の方は <a href="/student">生徒画面</a> をご利用ください。</p>
-  <div class="hint">
-    🔑 <strong>デモ用パスワード: <code id="demo-pw">demo1234</code></strong><br>
-    入力欄に自動で入っています。そのまま「ログイン」を押してOKです。
-  </div>
+  <!-- @why: [2026-12-13] 旧画面はデモ用パスワードを画面に出し、入力欄にも自動で入れていた。
+       本番は本物のパスワードが設定されていてデモ値は 401 になるため、
+       「押したのに通らない」＝先生がログインできない状態になっていた（実測）。
+       デモの案内はデモ運用のときだけサーバが差し込む（本番では出さない・入力欄も空）。 -->
+  <div class="hint" id="hint">{{HINT}}</div>
   <form id="login-form">
     <label for="password">パスワード</label>
-    <input id="password" type="password" autocomplete="current-password" value="demo1234" min="1">
+    <input id="password" type="password" autocomplete="current-password" value="{{PASSWORD_VALUE}}" placeholder="先生パスワード" min="1">
     <button type="submit">ログイン</button>
     <div class="err" id="err"></div>
   </form>
@@ -76,7 +77,8 @@ document.getElementById('login-form').addEventListener('submit', async (e) => {
       body: JSON.stringify({ password: document.getElementById('password').value }),
     });
     if (r.ok) { location.href = '/teacher'; return; }
-    if (r.status === 401) err.textContent = 'パスワードが違います（デモ: demo1234）';
+    if (r.status === 401) err.textContent = 'パスワードが違います。教室の先生パスワードを確認してください。';
+    else if (r.status === 429) err.textContent = '試行回数が多すぎます。1分待ってから再試行してください。';
     else err.textContent = 'エラーが発生しました（' + r.status + '）';
   } catch (_) { err.textContent = '通信エラーです。時間をおいて再試行してください。'; }
 });

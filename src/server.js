@@ -557,12 +557,30 @@ async function handle(req, res) {
       });
       return res.end(JSON.stringify({ ok: true, token }));
     }
+    // @why: [2026-12-13] ログイン画面は静的だが、デモ案内と入力欄の初期値だけは環境で変わる。
+    //   本番でデモ値を出すと「押しても通らない」画面になり、しかも資格情報を広告していた（実測で先生がログイン不能）。
+    //   差し込みはサーバで行い、HTML 側に値を持たせない。
+    const serveLogin = () => {
+      let html = fs.readFileSync(path.join(PUBLIC_DIR, 'login.html'), 'utf8');
+      html = html.split('Music Lesson Studio').join(school);
+      if (isDemo()) {
+        html = html.replace('{{BADGE}}', 'デモ版')
+          .replace('{{HINT}}', '🔑 <strong>デモ用パスワード:</strong> 入力欄に自動で入っています。そのまま「ログイン」を押して OK です。')
+          .replace('{{PASSWORD_VALUE}}', 'demo1234');
+      } else {
+        html = html.replace('{{BADGE}}', '先生専用')
+          .replace('{{HINT}}', '教室の先生パスワードを入力してください。パスワードは教室の管理者が設定しています（紛失した場合はサーバの設定を確認してください）。')
+          .replace('{{PASSWORD_VALUE}}', '');
+      }
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+      return res.end(html);
+    };
     if (req.method === 'GET' && (p === '/login' || p === '/teacher-login')) {
-      return teacherAuthed ? res.writeHead(302, { Location: '/teacher' }).end() : serve('login.html');
+      return teacherAuthed ? res.writeHead(302, { Location: '/teacher' }).end() : serveLogin();
     }
     if (req.method === 'GET' && p === '/') return serve('lp.html'); // 暫定LP
     if (req.method === 'GET' && p === '/teacher') {
-      return teacherAuthed ? serve('teacher.html') : serve('login.html'); // 未ログインはログイン画面
+      return teacherAuthed ? serve('teacher.html') : serveLogin(); // 未ログインはログイン画面
     }
     // ---- 参加コード（教室で渡す本人確認） ----
     // @why: [2026-12-13] 「教室でできる設計」。先生が画面で1クリック → 8桁が出る → 紙に書いて渡す。

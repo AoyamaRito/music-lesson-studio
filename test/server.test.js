@@ -276,3 +276,34 @@ test('先生ログインゲート: TEACHER_PASSWORD 設定時は /teacher がロ
 });
 
 // <<< /BLOCK footer
+// >>> BLOCK loginpage type=module
+// 精査: 本番の /login がデモ用パスワードを画面に出し入力欄にも自動で入れていたため、
+// 「押しても通らない」＝先生がログインできない状態だった（実測）。
+test('ログイン画面: 本番（厳格）ではデモ値を出さず入力欄も空、デモ運用のときだけ案内を出す', async () => {
+  await withServer(async (base) => {
+    process.env.AUTH_STRICT = '1';
+    process.env.TEACHER_PASSWORD = 'real-secret-pw';
+    try {
+      const html = await (await fetch(`${base}/login`)).text();
+      assert.doesNotMatch(html, /demo1234/, 'デモ用パスワードを広告しない');
+      assert.match(html, /value=""/, '入力欄に値が自動で入らない');
+      assert.doesNotMatch(html, /\{\{[A-Z_]+\}\}/, 'プレースホルダが残らない');
+
+      const bad = await fetch(`${base}/api/teacher/login`, { method: 'POST', body: JSON.stringify({ password: 'demo1234' }) });
+      assert.equal(bad.status, 401, 'デモ値では通らない（画面と一致）');
+      const good = await fetch(`${base}/api/teacher/login`, { method: 'POST', body: JSON.stringify({ password: 'real-secret-pw' }) });
+      assert.equal(good.status, 200);
+    } finally {
+      delete process.env.AUTH_STRICT; delete process.env.TEACHER_PASSWORD;
+    }
+
+    // デモ運用（DEMO_MODE=1）では案内と初期値を出す（配布用の利便を壊さない）
+    process.env.DEMO_MODE = '1';
+    try {
+      const html = await (await fetch(`${base}/login`)).text();
+      assert.match(html, /デモ用パスワード/);
+      assert.match(html, /demo1234/);
+    } finally { delete process.env.DEMO_MODE; }
+  });
+});
+// <<< /BLOCK loginpage
