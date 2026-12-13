@@ -287,7 +287,7 @@
       <div id="quota-row" style="display:flex;gap:10px;flex-wrap:wrap;margin-top:6px;"></div>
     <h2>固定枠MAP（第1〜第4は固定枠・第5は振替用）</h2>
     <p class="muted">ペンを選んでセルをクリック（またはドラッグ）で塗りつぶします。予約済みの枠は保護されます。</p>
-    <div id="pen-palette" style="display:flex;gap:6px;flex-wrap:wrap;margin:8px 0;" role="toolbar" aria-label="ペン選択"></div>
+    <div id="pen-palette" class="pen-palette-bar" role="toolbar" aria-label="ペン選択"></div>
     <p class="muted">フルーツは優先度ではなく「グループと定員」です: 同じフルーツが同じグループ。「空き希望 🍇x2」は「🍇グループの枠にあと2人入れられる」の意味（仕様 §2）。フルーツ枠も通常どおり予約を受けます。他の生徒名は生徒画面に映りません。</p>
     <div class="btn-row" style="margin:10px 0;">
       <button class="btn quiet" id="slotmap-prev">← 前の月</button>
@@ -300,6 +300,7 @@
     </div>
     <h2>週カレンダー（月曜はじまり・縦は時間軸）</h2>
     <p class="muted">ペンで塗れます（予約済みの枠は保護）。上から下へ時間が進みます。</p>
+    <div id="pen-palette-week" class="pen-palette-bar" role="toolbar" aria-label="ペン選択（週カレンダー）"></div>
     <div class="btn-row" style="margin:10px 0;">
       <button class="btn quiet" id="week-prev">← 前の週</button>
       <span id="week-label" style="font-weight:700;align-self:center;"></span>
@@ -691,15 +692,22 @@ let activePen = 'open';
 const PEN_LABEL = { open:'無条件OK', melon:'スイカ（避けたい・グループ1）', orange:'オレンジ（グループ2）', grape:'ブドウ（グループ3）', pear:'ナシ（グループ4）', closed:'未開放', ng:'絶対無理' };
 const TOOL_LABEL = { pen: 'ペン', bucket: 'バケツ（同じ色の連続領域を塗る）', eraser: '消しゴム（🟢に戻す）' };
 
+// @why: [2026-12-13] ユーザー指示「パレットはそれぞれのUIの上部に、複数あったほうがいい。遠いと大変だから」。
+//   固定枠MAPと週カレンダーは縦に離れて並ぶため、片方のパレットだけだとスクロールして戻る必要がある。
+//   各グリッドの直前に同じパレットを置き、状態（選択中のペン・道具）は全パレットで共有する。
+//   さらに position:sticky で、長いカレンダーを塗っている間も画面上部に残す。
+const PALETTE_BARS = '.pen-palette-bar';
 function renderPenPalette() {
-  const pal = $('#pen-palette'); if (!pal) return;
+  const pals = $$(PALETTE_BARS);
+  if (!pals.length) return;
   const penBtns = FRUIT_CYCLE.map((f) =>
     `<button type="button" data-pen="${f}" aria-pressed="${activeTool === 'pen' && f === activePen}" title="${PEN_LABEL[f]}" style="font-size:20px;padding:4px 8px;border:2px solid ${activeTool === 'pen' && f === activePen ? 'var(--accent)' : 'transparent'};border-radius:8px;background:var(--card);cursor:pointer;">${FRUIT_MARK[f]}</button>`).join('');
   const toolBtns = ['bucket', 'eraser'].map((t) =>
     `<button type="button" data-tool="${t}" aria-pressed="${activeTool === t}" title="${TOOL_LABEL[t]}" style="font-size:18px;padding:4px 10px;border:2px solid ${activeTool === t ? 'var(--accent)' : 'transparent'};border-radius:8px;background:var(--card);cursor:pointer;">${t === 'bucket' ? '🪣' : '🧽'}</button>`).join('');
-  const undoBtn = `<button type="button" id="paint-undo" title="元に戻す（Ctrl+Z）" style="font-size:18px;padding:4px 10px;border:2px solid transparent;border-radius:8px;background:var(--card);cursor:pointer;">↩️</button>`;
+  const undoBtn = `<button type="button" class="paint-undo" title="元に戻す（Ctrl+Z）" style="font-size:18px;padding:4px 10px;border:2px solid transparent;border-radius:8px;background:var(--card);cursor:pointer;">↩️</button>`;
   const now = `<span class="muted" style="font-size:12px;align-self:center;margin-left:6px;">いま: <b>${activeTool === 'pen' ? (FRUIT_MARK[activePen] + ' ' + PEN_LABEL[activePen]) : TOOL_LABEL[activeTool]}</b>（1〜7でペン / Bでバケツ / Eで消しゴム）</span>`;
-  pal.innerHTML = penBtns + '<span style="width:10px;"></span>' + toolBtns + undoBtn + now;
+  const html = penBtns + '<span style="width:10px;"></span>' + toolBtns + undoBtn + now;
+  for (const pal of pals) pal.innerHTML = html;
 }
 
 // 変更をまとめて送る（ドラッグ中は溜めて、止まったら1回で送る）
@@ -772,9 +780,10 @@ function applyTool(cell) {
   return queuePaint(slotKey, activePen);
 }
 
-// ペン／ツール選択
-$('#pen-palette').addEventListener('click', (e) => {
-  const undo = e.target.closest('#paint-undo');
+// ペン／ツール選択（どのパレットを押しても同じ状態が全パレットへ反映される）
+document.addEventListener('click', (e) => {
+  if (!e.target.closest || !e.target.closest(PALETTE_BARS)) return;
+  const undo = e.target.closest('.paint-undo');
   if (undo) { undoPaint(); return; }
   const pen = e.target.closest('button[data-pen]');
   if (pen) { activePen = pen.dataset.pen; activeTool = 'pen'; renderPenPalette(); return; }
@@ -834,7 +843,10 @@ for (const gridId of ['slotmap-table', 'week-cal']) {
 }
 // タッチでもなぞれる（スクロール衝突を避けるため塗れるセル上では touch-action: none）
 const paintStyle = document.createElement('style');
-paintStyle.textContent = 'td[data-slot]{touch-action:none;user-select:none;cursor:crosshair;}';
+paintStyle.textContent = 'td[data-slot]{touch-action:none;user-select:none;cursor:crosshair;}\n'
+  + '.pen-palette-bar{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:8px 0;padding:6px;'
+  + 'position:sticky;top:0;z-index:20;background:var(--card);border:1px solid var(--line);border-radius:10px;'
+  + 'box-shadow:0 2px 6px rgba(0,0,0,.06);}';
 document.head.appendChild(paintStyle);
 
 // 自動更新の render 後に固定枠MAPも再描画する（function宣言は再代入可）
