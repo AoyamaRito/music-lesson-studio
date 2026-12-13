@@ -105,6 +105,35 @@ function saveMaster(master) {
   fs.renameSync(masterFile() + '.tmp', masterFile());
 }
 
+// >>> BLOCK masterAuth type=function
+// @why: 認証の秘密（参加コードのハッシュ・端末一覧・epoch）はマスタ側に置く。
+//   イベントには参照IDだけを刻む（PII 規約 = 方式A。コードや端末IDの意味をイベントに漏らさない）。
+function studentOf(sid) {
+  const m = loadMaster();
+  return (m.students || []).find((x) => x.studentId === sid) || null;
+}
+
+/** マスタの1生徒を書き換える（読み直して書く＝同時更新で他の生徒を巻き込まない） */
+function patchStudent(sid, fn) {
+  const m = loadMaster();
+  const s = (m.students || []).find((x) => x.studentId === sid);
+  if (!s) return null;
+  if (fn(s) === false) return null;
+  saveMaster(m);
+  return s;
+}
+
+/** 監査イベントを1行足す（PII を含めない。失敗しても認証フローは止めない） */
+function audit(type, payload, reason) {
+  try {
+    const store = new EventStore(eventsFile());
+    store.append(makeEvent(type, payload, 'teacher', reason));
+  } catch (e) {
+    console.warn('[audit] ' + type + ' を記録できませんでした: ' + e.message);
+  }
+}
+// <<< /BLOCK masterAuth
+
 function snapshot() {
   const store = new EventStore(eventsFile());
   const state = rebuildAll(store.allEvents());
@@ -394,14 +423,24 @@ function teacherSession(req) {
   return p && p.role === 'teacher' ? p : null;
 }
 
-/** 生徒セッション（Cookie かヘッダか ?token=）。sid を返す。他人の ID を名乗る経路はここに無い */
+/**
+ * 生徒セッション（Cookie かヘッダか ?token=）。
+ * @why: 署名トークンは自己完結なので、そのままだと退会・休会・端末失効の後も生き続ける。
+ *   master の authEpoch（全端末ログアウトで +1）と端末リストを照合して、失効を即時に効かせる。
+ */
 function studentSession(req, url) {
   const t = auth.cookiesOf(req).student_session
     || req.headers['x-student-token']
     || url.searchParams.get('token');
   if (!t) return null;
   const p = auth.verify(String(t), auth.secretOf(dataDir()));
-  return p && p.role === 'student' && p.sid ? p.sid : null;
+  if (!p || p.role !== 'student' || !p.sid) return null;
+  const student = studentOf(p.sid);
+  if (!student) return null;
+  if (student.status && student.status !== 'ACTIVE') return null;   // 退会・休会は即時無効
+  if ((student.authEpoch || 0) !== (p.ep || 0)) return null;         // 全端末ログアウト後は無効
+  if (p.dev && !(student.devices || []).some((d) => d.deviceId === p.dev)) return null; // 失効した端末
+  return p.sid;
 }
 
 function studentIdOf(req, url, body) {
@@ -460,28 +499,55 @@ async function handle(req, res) {
     // @why: 署名付きトークンを発行することで、以後のリクエストは「ヘッダの自己申告」でなく
     //   このサーバが発行した身元になる（他人の ID を打っても他人になれない…のは ID のみ方式の限界。
     //   DEMO_MODE 以外では本人確認手段が入るまで既定で閉じる）。
+    // 生徒ログイン: 生徒ID + 参加コード（先生が紙で渡す8桁）+ 端末ID
     if (req.method === 'POST' && p === '/api/login') {
       const body = await readBody(req);
       const sid = String(body.studentId || '').trim();
+      const deviceId = String(body.deviceId || '').trim();
       const key = clientKey(req);
       if (!sid) return sendJson(res, 400, { error: 'STUDENT_ID_REQUIRED' });
-      // @why: 本番で ID だけで発行すると、ID を知る誰でもその生徒になれる（穴そのもの）。
-      //   厳格モードでは「本人だけが持つ配布コード」か、先生が発行する署名リンクを使う。
-      if (!isDemo() && !body.code) return sendJson(res, 403, { error: 'CODE_REQUIRED' });
+      // @why: 端末IDは「2台目以降の関門」に使う。無いと毎回コードが要る端末になり、
+      //   コード（単回）を使い切るたびに先生の手が要る（教室で回らない）。
+      if (!require('./join-code').isValidDeviceId(deviceId)) return sendJson(res, 400, { error: 'DEVICE_ID_REQUIRED' });
       if (!loginLimiter.allow(key, Date.now())) return sendJson(res, 429, { error: 'TOO_MANY_ATTEMPTS' });
-      const master = loadMaster();
-      const s = (master.students || []).find((x) => x.studentId === sid);
-      // 実在する生徒だけに発行する（存在するIDを総当たりで探すのは制限で抑える）
-      if (!s) return sendJson(res, 401, { error: 'UNKNOWN_STUDENT' });
-      if (s.status && s.status !== 'ACTIVE') return sendJson(res, 403, { error: 'STUDENT_INACTIVE' });
+
+      const student = studentOf(sid);
+      if (!student) return sendJson(res, 401, { error: 'UNKNOWN_STUDENT' });
+      if (student.status && student.status !== 'ACTIVE') return sendJson(res, 403, { error: 'STUDENT_INACTIVE' });
+
+      const jc = require('./join-code');
       if (!isDemo()) {
-        const want = s.codeHash || null;
-        const got = want ? require('crypto').createHash('sha256').update(String(body.code), 'utf8').digest('hex') : null;
-        if (!want || !got || !auth.passwordEquals(got, want)) return sendJson(res, 401, { error: 'WRONG_CODE' });
+        const res0 = jc.checkCode(student, body.code);
+        if (!res0.ok) {
+          // コード未使用のまま失敗させ、正しいコードを待つ（総当たりはレート制限で抑える）
+          const status = res0.error === 'CODE_ALREADY_USED' ? 409 : 401;
+          return sendJson(res, status, { error: res0.error });
+        }
       }
+
+      // 端末の判定: 初回は自動承認（対面で渡した＝その場に本人がいる）、2台目以降は先生の承認待ち
+      const devices = student.devices || [];
+      const known = devices.find((d) => d.deviceId === deviceId);
+      if (!known && devices.length > 0) return sendJson(res, 403, { error: 'DEVICE_PENDING' });
+
+      if (!isDemo()) {
+        // コードは「ログイン成立」で消費する（承認待ちで潰さない）
+        patchStudent(sid, (s) => { s.joinCodeUsedAt = new Date().toISOString(); });
+        audit('JOIN_CODE_USED', { studentId: sid }, '参加コードでログイン');
+      }
+      if (!known) {
+        patchStudent(sid, (s) => {
+          s.devices = s.devices || [];
+          s.devices.push({ deviceId, label: String(body.deviceLabel || '').slice(0, 40) || '初回端末', approvedAt: new Date().toISOString() });
+          s.authEpoch = s.authEpoch || 0;
+        });
+        audit('DEVICE_APPROVED', { studentId: sid, deviceId }, '初回端末の自動承認（対面で参加コードを渡した）');
+      }
+
       loginLimiter.reset(key);
+      const cur = studentOf(sid) || student;
       const now = Math.floor(Date.now() / 1000);
-      const token = auth.sign({ role: 'student', sid, exp: now + STUDENT_TTL, iat: now }, auth.secretOf(dataDir()));
+      const token = auth.sign({ role: 'student', sid, dev: deviceId, ep: cur.authEpoch || 0, exp: now + STUDENT_TTL, iat: now }, auth.secretOf(dataDir()));
       res.writeHead(200, {
         'Content-Type': 'application/json; charset=utf-8',
         'Set-Cookie': auth.cookie({ name: 'student_session', value: token, maxAgeSec: STUDENT_TTL, secure: isHttps(req) }),
@@ -495,6 +561,93 @@ async function handle(req, res) {
     if (req.method === 'GET' && p === '/teacher') {
       return teacherAuthed ? serve('teacher.html') : serve('login.html'); // 未ログインはログイン画面
     }
+    // ---- 参加コード（教室で渡す本人確認） ----
+    // @why: [2026-12-13] 「教室でできる設計」。先生が画面で1クリック → 8桁が出る → 紙に書いて渡す。
+    //   単回・15分。画面には発行時だけ平文で出し、以後は（ハッシュしか無いので）再表示しない。
+    if (req.method === 'POST' && p === '/api/teacher/join-code') {
+      if (!teacherAuthed) return guardTeacher();
+      const body = await readBody(req);
+      const sid = String(body.studentId || '').trim();
+      const student = studentOf(sid);
+      if (!student) return sendJson(res, 404, { error: 'UNKNOWN_STUDENT' });
+      const jc = require('./join-code');
+      const code = jc.newJoinCode();
+      const expiresAt = new Date(Date.now() + jc.CODE_TTL_SEC * 1000).toISOString();
+      patchStudent(sid, (s) => {
+        s.joinCodeHash = jc.sha256(jc.normalizeCode(code));
+        s.joinCodeIssuedAt = new Date().toISOString();
+        s.joinCodeExpiresAt = expiresAt;
+        delete s.joinCodeUsedAt; // 再発行は前のコードを使えなくする（古い紙を無効化）
+      });
+      audit('JOIN_CODE_ISSUED', { studentId: sid, expiresAt }, '参加コードの発行');
+      return sendJson(res, 200, { studentId: sid, code, expiresAt, ttlSec: jc.CODE_TTL_SEC });
+    }
+
+    // 端末の一覧（先生が承認・失効を判断するため。端末IDは乱数で人を特定しない）
+    if (req.method === 'GET' && p === '/api/teacher/devices') {
+      if (!teacherAuthed) return guardTeacher();
+      const sid = String(url.searchParams.get('studentId') || '').trim();
+      const student = studentOf(sid);
+      if (!student) return sendJson(res, 404, { error: 'UNKNOWN_STUDENT' });
+      return sendJson(res, 200, {
+        studentId: sid,
+        authEpoch: student.authEpoch || 0,
+        codeIssuedAt: student.joinCodeIssuedAt || null,
+        codeUsedAt: student.joinCodeUsedAt || null,
+        devices: (student.devices || []).map((d) => ({ deviceId: d.deviceId, label: d.label, approvedAt: d.approvedAt })),
+      });
+    }
+
+    // 端末の承認（2台目以降。生徒から「承認待ち」と言われたら先生が押す）
+    if (req.method === 'POST' && p === '/api/teacher/device-approve') {
+      if (!teacherAuthed) return guardTeacher();
+      const body = await readBody(req);
+      const sid = String(body.studentId || '').trim();
+      const deviceId = String(body.deviceId || '').trim();
+      const jc = require('./join-code');
+      if (!jc.isValidDeviceId(deviceId)) return sendJson(res, 400, { error: 'INVALID_DEVICE_ID' });
+      const student = studentOf(sid);
+      if (!student) return sendJson(res, 404, { error: 'UNKNOWN_STUDENT' });
+      if ((student.devices || []).some((d) => d.deviceId === deviceId)) return sendJson(res, 200, { ok: true, already: true });
+      patchStudent(sid, (s) => {
+        s.devices = s.devices || [];
+        s.devices.push({ deviceId, label: String(body.label || '').slice(0, 40) || '追加端末', approvedAt: new Date().toISOString() });
+      });
+      audit('DEVICE_APPROVED', { studentId: sid, deviceId }, '先生が追加端末を承認');
+      return sendJson(res, 200, { ok: true });
+    }
+
+    // 端末の失効（紛失・共用PCの取り消し・貸与端末の返却）
+    if (req.method === 'POST' && p === '/api/teacher/device-revoke') {
+      if (!teacherAuthed) return guardTeacher();
+      const body = await readBody(req);
+      const sid = String(body.studentId || '').trim();
+      const deviceId = String(body.deviceId || '').trim();
+      const removed = patchStudent(sid, (s) => {
+        const before = (s.devices || []).length;
+        s.devices = (s.devices || []).filter((d) => d.deviceId !== deviceId);
+        if (s.devices.length === before) return false;
+        return undefined;
+      });
+      if (!removed) return sendJson(res, 404, { error: 'DEVICE_NOT_FOUND' });
+      audit('DEVICE_REVOKED', { studentId: sid, deviceId }, '先生が端末を失効');
+      return sendJson(res, 200, { ok: true, remaining: (removed.devices || []).length });
+    }
+
+    // 全端末ログアウト（退会・端末紛失の連鎖。epoch を上げると署名トークンが一斉に無効になる）
+    if (req.method === 'POST' && p === '/api/teacher/logout-all') {
+      if (!teacherAuthed) return guardTeacher();
+      const body = await readBody(req);
+      const sid = String(body.studentId || '').trim();
+      const updated = patchStudent(sid, (s) => {
+        s.authEpoch = (s.authEpoch || 0) + 1;
+        if (body.keepDevices !== true) s.devices = []; // 端末ごと忘れる（再ログインは新しい参加コードから）
+      });
+      if (!updated) return sendJson(res, 404, { error: 'UNKNOWN_STUDENT' });
+      audit('AUTH_EPOCH_BUMPED', { studentId: sid }, '全端末ログアウト');
+      return sendJson(res, 200, { ok: true, authEpoch: updated.authEpoch, devices: (updated.devices || []).length });
+    }
+
     // 先生が生徒ごとの署名リンクを発行する（本番の生徒ログイン経路。パスワード配布が要らない）
     if (req.method === 'POST' && p === '/api/teacher/student-link') {
       if (!teacherAuthed) return guardTeacher();

@@ -92,6 +92,13 @@ const EVENT_TYPES = {
   NOTIFICATION_FAILED: 'NOTIFICATION_FAILED',   // 1層の送信失敗（記録のみ。予約/決済は取り消さない）
   NOTIFICATION_RETRIED: 'NOTIFICATION_RETRIED', // 再送キューからの再試行（attempt を記録）
 
+  // --- 認証系（教室で運用できる本人確認。秘密はマスタ側にだけ置き、イベントには参照IDのみ） ---
+  JOIN_CODE_ISSUED: 'JOIN_CODE_ISSUED',   // 参加コード発行（単回・短命。コード自体はイベントに書かない）
+  JOIN_CODE_USED: 'JOIN_CODE_USED',       // 参加コードの使用（ログイン成立）
+  DEVICE_APPROVED: 'DEVICE_APPROVED',     // 端末の承認（2台目以降は先生の承認が要る）
+  DEVICE_REVOKED: 'DEVICE_REVOKED',       // 端末の失効（紛失・共用PCの取り消し）
+  AUTH_EPOCH_BUMPED: 'AUTH_EPOCH_BUMPED', // 全端末ログアウト（署名トークンを一括失効）
+
   // --- Google Calendar 連携系（§3.4: 一方向反映の記録のみ。予約・残数は書き換えない） ---
   GOOGLE_SYNCED: 'GOOGLE_SYNCED',       // 反映成功（Google event ID を記録 → 冪等化の正本）
   GOOGLE_SYNC_FAILED: 'GOOGLE_SYNC_FAILED', // 反映失敗（要確認イベント。再反映可・予約は不変）
@@ -158,6 +165,12 @@ const REQUIRED_PAYLOAD = {
   [EVENT_TYPES.NOTIFICATION_SENT]:    { notificationId: 'string', layer: 'string', attempt: 'number' },
   [EVENT_TYPES.NOTIFICATION_FAILED]:  { notificationId: 'string', layer: 'string', attempt: 'number', errorMessage: 'string' },
   [EVENT_TYPES.NOTIFICATION_RETRIED]: { notificationId: 'string', layer: 'string', attempt: 'number' },
+  // --- 認証系（個人情報なし。端末IDは乱数で、人を特定しない） ---
+  [EVENT_TYPES.JOIN_CODE_ISSUED]: { studentId: 'string', expiresAt: 'string' },
+  [EVENT_TYPES.JOIN_CODE_USED]:   { studentId: 'string' },
+  [EVENT_TYPES.DEVICE_APPROVED]:  { studentId: 'string', deviceId: 'string' },
+  [EVENT_TYPES.DEVICE_REVOKED]:   { studentId: 'string', deviceId: 'string' },
+  [EVENT_TYPES.AUTH_EPOCH_BUMPED]: { studentId: 'string' },
   // --- Google Calendar 連携系（個人情報なし・参照IDと日時のみ） ---
   [EVENT_TYPES.GOOGLE_SYNCED]:     { reservationId: 'string', googleEventId: 'string', action: 'string' },
   [EVENT_TYPES.GOOGLE_SYNC_FAILED]: { reservationId: 'string', action: 'string', errorMessage: 'string' },

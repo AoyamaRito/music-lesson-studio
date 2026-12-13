@@ -166,11 +166,13 @@ test('x-student-id の自己申告だけでは生徒になれない（他人の�
   });
 });
 
-test('厳格時は ID だけのログインを拒否（CODE_REQUIRED）、存在しない ID も拒否', async () => {
+test('厳格時はコード無し・不正コードでは入れない（実在しないIDも拒否）', async () => {
   await withStrictServer(async (base) => {
-    const noCode = await fetch(`${base}/api/login`, { method: 'POST', body: JSON.stringify({ studentId: 'S1' }) });
-    assert.equal(noCode.status, 403);
-    const unknown = await fetch(`${base}/api/login`, { method: 'POST', body: JSON.stringify({ studentId: 'NOPE', code: 'x' }) });
+    const dev = 'dev-' + 'a'.repeat(20);
+    const noCode = await fetch(`${base}/api/login`, { method: 'POST', body: JSON.stringify({ studentId: 'S1', deviceId: dev }) });
+    assert.equal(noCode.status, 401);
+    assert.equal((await noCode.json()).error, 'CODE_NOT_ISSUED');
+    const unknown = await fetch(`${base}/api/login`, { method: 'POST', body: JSON.stringify({ studentId: 'NOPE', code: 'x', deviceId: dev }) });
     assert.equal(unknown.status, 401);
   });
 });
@@ -201,3 +203,139 @@ test('他人の生徒トークンで別の生徒IDを名乗れない（トーク
   });
 });
 // <<< /BLOCK student
+
+// >>> BLOCK classroom type=module
+// @why: [2026-12-13] 「教室でできる設計」の通し試験。先生が紙で渡す8桁コード → 初回端末は自動承認
+//   → 2台目は承認待ち → 先生が承認 → 失効 → 全端末ログアウト。ここが回らないと現場で使えない。
+const DEV1 = 'dev-' + 'A1'.repeat(8);
+const DEV2 = 'dev-' + 'B2'.repeat(8);
+
+async function teacherCookie(base) {
+  const { cookie } = await teacherLogin(base, 'pw-for-test-1234');
+  return cookie.split(';')[0];
+}
+
+async function issueCode(base, cookie, studentId = 'S1') {
+  const r = await fetch(`${base}/api/teacher/join-code`, { method: 'POST', headers: { cookie }, body: JSON.stringify({ studentId }) });
+  return { status: r.status, body: await r.json() };
+}
+
+async function studentLogin(base, { studentId = 'S1', code, deviceId }) {
+  const r = await fetch(`${base}/api/login`, { method: 'POST', body: JSON.stringify({ studentId, code, deviceId }) });
+  return { status: r.status, body: await r.json(), cookie: r.headers.get('set-cookie') };
+}
+
+test('教室の通し: 紙のコード → 初回端末 → 2台目は承認待ち → 承認 → 失効 → 全端末ログアウト', async () => {
+  await withStrictServer(async (base, dataDir) => {
+    const tc = await teacherCookie(base);
+
+    // ① 先生が発行したコードは8桁・単回の材料。発行しただけではログインできない（叩き台）
+    const { status: s0, body: c0 } = await issueCode(base, tc);
+    assert.equal(s0, 200);
+    assert.match(c0.code, /^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{8}$/);
+    assert.ok(Date.parse(c0.expiresAt) > Date.now());
+
+    // ② お客さんがコードを書き間違える → 入れない
+    const bad = await studentLogin(base, { code: 'WRONG123', deviceId: DEV1 });
+    assert.equal(bad.status, 401);
+    assert.equal(bad.body.error, 'WRONG_CODE');
+
+    // ③ 正しいコード + 初回端末 → そのまま入れる（対面で渡した＝横に本人がいる）
+    const ok = await studentLogin(base, { code: c0.code, deviceId: DEV1 });
+    assert.equal(ok.status, 200);
+    const sc = ok.cookie.split(';')[0];
+    const me = await fetch(`${base}/api/me`, { headers: { cookie: sc } });
+    assert.equal(me.status, 200);
+    assert.equal((await me.json()).studentId, 'S1');
+
+    // ④ 同じコードは二度使えない（紙がコピーされても2人目は入れない）
+    const again = await studentLogin(base, { code: c0.code, deviceId: DEV2 });
+    assert.equal(again.status, 409);
+    assert.equal(again.body.error, 'CODE_ALREADY_USED');
+
+    // ⑤ 先生が新しいコードを発行 → 2台目の端末は承認待ち（コードだけでは入れない）
+    const { body: c1 } = await issueCode(base, tc);
+    const second = await studentLogin(base, { code: c1.code, deviceId: DEV2 });
+    assert.equal(second.status, 403);
+    assert.equal(second.body.error, 'DEVICE_PENDING');
+
+    // ⑥ 承認待ちではコードを消費しない（承認後に同じ紙で入れる）
+    const still = await studentLogin(base, { code: c1.code, deviceId: DEV2 });
+    assert.equal(still.status, 403, '承認までコードは生きている');
+
+    // ⑦ 先生が端末を承認 → 同じコードで入れる
+    const devs = await (await fetch(`${base}/api/teacher/devices?studentId=S1`, { headers: { cookie: tc } })).json();
+    assert.equal(devs.devices.length, 1, '初回端末が1台だけ承認済み');
+    const ap = await fetch(`${base}/api/teacher/device-approve`, { method: 'POST', headers: { cookie: tc }, body: JSON.stringify({ studentId: 'S1', deviceId: DEV2, label: '2台目' }) });
+    assert.equal(ap.status, 200);
+    const second2 = await studentLogin(base, { code: c1.code, deviceId: DEV2 });
+    assert.equal(second2.status, 200);
+
+    // ⑧ 端末を失効させると、その端末のトークンは即死（他の端末は生きる）
+    const rv = await fetch(`${base}/api/teacher/device-revoke`, { method: 'POST', headers: { cookie: tc }, body: JSON.stringify({ studentId: 'S1', deviceId: DEV2 }) });
+    assert.equal(rv.status, 200);
+    const dead = await fetch(`${base}/api/me`, { headers: { cookie: second2.cookie.split(';')[0] } });
+    assert.equal(dead.status, 401, '失効した端末は 401');
+    const alive = await fetch(`${base}/api/me`, { headers: { cookie: sc } });
+    assert.equal(alive.status, 200, '1台目は生きたまま');
+
+    // ⑨ 全端末ログアウトで残りも一斉に無効（退会・紛失時の連鎖）
+    const la = await fetch(`${base}/api/teacher/logout-all`, { method: 'POST', headers: { cookie: tc }, body: JSON.stringify({ studentId: 'S1' }) });
+    assert.equal(la.status, 200);
+    const after = await fetch(`${base}/api/me`, { headers: { cookie: sc } });
+    assert.equal(after.status, 401);
+
+    // ⑩ 監査イベントは残る（誰がいつ入ったか）。コードの平文・氏名は刻まない
+    const raw = fs.readFileSync(path.join(dataDir, 'events.jsonl'), 'utf8');
+    for (const t of ['JOIN_CODE_ISSUED', 'JOIN_CODE_USED', 'DEVICE_APPROVED', 'DEVICE_REVOKED', 'AUTH_EPOCH_BUMPED']) assert.ok(raw.includes(t), t);
+    assert.ok(!raw.includes(c0.code), '参加コードの平文をイベントに残さない');
+    assert.ok(!raw.includes('サンプル 花子'), '氏名をイベントに残さない');
+  });
+});
+
+test('コードは15分で失効し、再発行で古い紙が無効になる', async () => {
+  await withStrictServer(async (base, dataDir) => {
+    const tc = await teacherCookie(base);
+    const { body: first } = await issueCode(base, tc);
+    const before = Date.parse(first.expiresAt) - Date.now();
+    assert.ok(before > 13 * 60 * 1000 && before <= 15 * 60 * 1000, 'TTL は15分');
+
+    // 期限切れを再現（マスタの期限を過去へ）
+    const mf = path.join(dataDir, 'master.json');
+    const m = JSON.parse(fs.readFileSync(mf, 'utf8'));
+    m.students.find((s) => s.studentId === 'S1').joinCodeExpiresAt = new Date(Date.now() - 1000).toISOString();
+    fs.writeFileSync(mf, JSON.stringify(m, null, 2));
+    const expired = await studentLogin(base, { code: first.code, deviceId: DEV1 });
+    assert.equal(expired.status, 401);
+    assert.equal(expired.body.error, 'CODE_EXPIRED');
+
+    // 再発行 → 古いコードは使えない（紙の刷り直しが効く）
+    const { body: second } = await issueCode(base, tc);
+    assert.notEqual(second.code, first.code);
+    const oldPaper = await studentLogin(base, { code: first.code, deviceId: DEV1 });
+    assert.equal(oldPaper.status, 401);
+    const newPaper = await studentLogin(base, { code: second.code, deviceId: DEV1 });
+    assert.equal(newPaper.status, 200);
+  });
+});
+
+test('端末IDが無い／不正なら 400（2台目の関門を素通りさせない）', async () => {
+  await withStrictServer(async (base) => {
+    const tc = await teacherCookie(base);
+    const { body } = await issueCode(base, tc);
+    const noDev = await fetch(`${base}/api/login`, { method: 'POST', body: JSON.stringify({ studentId: 'S1', code: body.code }) });
+    assert.equal(noDev.status, 400);
+    const short = await fetch(`${base}/api/login`, { method: 'POST', body: JSON.stringify({ studentId: 'S1', code: body.code, deviceId: 'short' }) });
+    assert.equal(short.status, 400);
+  });
+});
+
+test('参加コードの発行・端末操作は先生だけ（未ログインは401）', async () => {
+  await withStrictServer(async (base) => {
+    for (const [p, body] of [['/api/teacher/join-code', { studentId: 'S1' }], ['/api/teacher/device-approve', { studentId: 'S1', deviceId: DEV2 }], ['/api/teacher/device-revoke', { studentId: 'S1', deviceId: DEV2 }], ['/api/teacher/logout-all', { studentId: 'S1' }]]) {
+      const r = await fetch(`${base}${p}`, { method: 'POST', body: JSON.stringify(body) });
+      assert.equal(r.status, 401, p);
+    }
+  });
+});
+// <<< /BLOCK classroom

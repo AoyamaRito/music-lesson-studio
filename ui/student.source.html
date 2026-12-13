@@ -196,10 +196,12 @@ button.act.primary:hover{background:#c1121f;border-color:#c1121f;}
     </div>
     <div style="display:flex;gap:8px;">
       <input id="sid-input" placeholder="生徒ID（例: S3）" style="flex:1;min-height:46px;border:1px solid #c9c6c0;padding:0 12px;font-family:inherit;font-size:15px;">
+      <!-- @why: [2026-12-13] 教室では先生が紙で渡す。8桁を書き写すだけの欄を1つ足す（画面の構成は変えない）。 -->
+      <input id="code-input" inputmode="latin" autocapitalize="characters" autocomplete="one-time-code" placeholder="参加コード（8桁）" style="flex:1;min-height:46px;border:1px solid #c9c6c0;padding:0 12px;font-family:inherit;font-size:15px;letter-spacing:2px;">
       <button id="sid-submit" style="min-height:46px;background:#c1121f;color:#fff;border:0;font-weight:700;font-family:inherit;padding:0 20px;cursor:pointer;">ログイン</button>
     </div>
     <div id="sid-err" style="color:#c1121f;font-size:12px;margin-top:8px;min-height:16px;"></div>
-    <p style="font-size:11px;color:#7c7f81;margin:10px 0 0;">※ デモはIDのみでログインします（本番はパスワード認証に置換予定）。</p>
+    <p id="sid-hint" style="font-size:11px;color:#7c7f81;margin:10px 0 0;">※ 先生から渡された参加コード（8桁）を入力してください。2台目以降の端末は先生の承認が必要です。</p>
   </div>
 </div>
 <!-- <<< /BLOCK markup -->
@@ -229,12 +231,27 @@ function showStudentLogin() {
 //   かつサーバは x-student-id ヘッダの自己申告を信じていた（＝他人になれる）。
 //   ID選択の UI はそのままに、ログイン API で「サーバが発行した署名トークン（Cookie）」を受け取る。
 //   以後のリクエストは Cookie で本人が決まるので、ヘッダを偽装しても他人になれない。
+// @why: [2026-12-13] 端末IDは「この端末」を表す乱数（指紋は使わない: 同機種で衝突し、UA偽装で破られる）。
+//   localStorage に1度だけ作り、以後この端末として扱わせる。2台目は先生の承認が要る。
+const DEVICE_ID = (() => {
+  const KEY = 'ms.deviceId';
+  let v = null;
+  try { v = localStorage.getItem(KEY); } catch (_) {}
+  if (v && /^[A-Za-z0-9_-]{16,64}$/.test(v)) return v;
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  const id = 'dev-' + Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  try { localStorage.setItem(KEY, id); } catch (_) {}
+  return id;
+})();
 let loginSeq = 0;
 async function loginAs(id) {
+  const codeInput = document.querySelector('#code-input');
+  const code = (codeInput && codeInput.value ? codeInput.value : sessionStorage.getItem('demoCode') || '').trim();
   const r = await fetch('/api/login', {
     method: 'POST', credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ studentId: id, code: sessionStorage.getItem('demoCode') || undefined }),
+    body: JSON.stringify({ studentId: id, code, deviceId: DEVICE_ID }),
   });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) { const e = new Error(j.error || ('HTTP ' + r.status)); e.code = j.error; throw e; }
@@ -246,15 +263,22 @@ function applySid(id) {
     if (seq !== loginSeq) return;
     SID = id; localStorage.setItem('demoSid', id);
     const err = $('#sid-err'); if (err) err.textContent = '';
+    const ci = $('#code-input'); if (ci) ci.value = ''; // 使い終わったコードを画面に残さない
     const ov = $('#sid-overlay'); if (ov) ov.style.display = 'none';
     document.querySelectorAll('.pre-login-hide').forEach((el) => el.classList.remove('pre-login-hide'));
     loadAll();
   }).catch((e) => {
     const err = $('#sid-err');
     if (!err) return;
-    err.textContent = e.code === 'CODE_REQUIRED' || e.code === 'WRONG_CODE'
-      ? 'この教室ではパスワードが必要です（先生から配布されたリンクを使ってください）'
-      : e.code === 'UNKNOWN_STUDENT' ? 'その生徒IDは登録されていません' : 'ログインできませんでした（' + (e.code || e.message) + '）';
+    err.textContent =
+      e.code === 'CODE_NOT_ISSUED' ? '参加コードがまだ発行されていません（先生に発行を依頼してください）'
+      : e.code === 'CODE_EXPIRED' ? '参加コードの期限が切れています（先生に再発行を依頼してください）'
+      : e.code === 'CODE_ALREADY_USED' ? 'この参加コードは使用済みです（先生に再発行を依頼してください）'
+      : e.code === 'WRONG_CODE' ? '参加コードが違います（8桁を確認してください）'
+      : e.code === 'DEVICE_PENDING' ? 'この端末は先生の承認待ちです。先生に「端末の承認」を依頼してください'
+      : e.code === 'UNKNOWN_STUDENT' ? 'その生徒IDは登録されていません'
+      : e.code === 'TOO_MANY_ATTEMPTS' ? '試行回数が多すぎます。1分待ってからやり直してください'
+      : 'ログインできませんでした（' + (e.code || e.message) + '）';
   });
 }
 document.addEventListener('DOMContentLoaded', () => {

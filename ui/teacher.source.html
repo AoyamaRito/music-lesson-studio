@@ -262,7 +262,27 @@
     <h2>生徒マスタ（PII は画面表示のみ・イベントには刻まない）</h2>
     <input id="student-search" type="search" placeholder="生徒名・IDで絞り込み…" style="min-height:44px;padding:8px 14px;border:1px solid var(--line);background:#fff;font-family:inherit;min-width:260px;margin-bottom:12px;">
     <div class="table-card">
-      <table id="students-table"><thead><tr><th>ID</th><th>氏名</th><th>電話</th><th>プラン</th><th>保護者</th></tr></thead><tbody></tbody></table>
+      <table id="students-table"><thead><tr><th>ID</th><th>氏名</th><th>電話</th><th>プラン</th><th>保護者</th><th>ログイン</th></tr></thead><tbody></tbody></table>
+    </div>
+    <!-- @why: [2026-12-13] 教室の本人確認は「先生がその場で渡す」が最も強い。押した瞬間に8桁が出て、
+         印刷して切って渡せる。端末の承認・失効も同じ場所で行う（別画面を作らない）。 -->
+    <div id="code-panel" style="display:none;margin-top:12px;border:1px solid var(--line);background:#fff;padding:16px;">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;">
+        <div>
+          <div id="code-student" style="font-weight:700;"></div>
+          <div id="code-value" style="font-family:ui-monospace,monospace;font-size:34px;letter-spacing:6px;margin:6px 0;"></div>
+          <div id="code-expires" class="muted" style="font-size:12px;"></div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="btn" id="code-print" type="button">印刷</button>
+          <button class="btn" id="code-close" type="button">閉じる</button>
+        </div>
+      </div>
+      <details style="margin-top:12px;">
+        <summary style="cursor:pointer;">この生徒の端末（承認・失効）</summary>
+        <div id="device-list" style="margin-top:8px;"></div>
+        <button class="btn" id="device-logout-all" type="button" style="margin-top:8px;background:#c1121f;color:#fff;border:0;">全端末ログアウト</button>
+      </details>
     </div>
   </section>
 
@@ -461,13 +481,85 @@ function render() {
   const q = ($('#student-search') ? $('#student-search').value : '').trim().toLowerCase();
   const filtered = S.students.filter((s) =>
     !q || String(s.name || '').toLowerCase().includes(q) || String(s.studentId || '').toLowerCase().includes(q));
-  if (!filtered.length) tb5.innerHTML = '<tr><td colspan="5" class="muted">該当する生徒はいません</td></tr>';
+  if (!filtered.length) tb5.innerHTML = '<tr><td colspan="6" class="muted">該当する生徒はいません</td></tr>';
   for (const s of filtered) {
     const tel = String(s.phone || '').replace(/[^\d]/g, '');
     tb5.insertAdjacentHTML('beforeend',
-      `<tr><td>${s.studentId}</td><td>${esc(s.name)}</td><td>${tel ? `<a href="tel:${esc(tel)}" style="color:var(--danger);text-decoration:none;">${esc(s.phone)}</a>` : esc(s.phone)}</td><td>${esc(s.plan)}</td><td>${esc(s.guardian || '—')}</td></tr>`);
+      `<tr><td>${s.studentId}</td>`
+      + `<td>${esc(s.name)}</td>`
+      + `<td>${tel ? `<a href="tel:${esc(tel)}" style="color:var(--danger);text-decoration:none;">${esc(s.phone)}</a>` : esc(s.phone)}</td>`
+      + `<td>${esc(s.plan)}</td><td>${esc(s.guardian || '—')}</td>`
+      + `<td><button class="btn" type="button" data-join-code="${esc(s.studentId)}" style="min-height:36px;padding:0 10px;">参加コード</button></td></tr>`);
   }
 }
+
+// @why: [2026-12-13] 参加コードの発行・端末の承認と失効。教室で先生が1人で回せることを優先し、
+//   すべてこの画面から完結させる（CLI やメールを経由しない）。
+let codePanelStudent = null;
+
+function renderDevices(list) {
+  const el = $('#device-list');
+  if (!list.length) { el.innerHTML = '<div class="muted">承認済みの端末はありません（次にログインした端末が初回として自動承認されます）</div>'; return; }
+  el.innerHTML = list.map((d) => `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--line);">
+      <div><div>${esc(d.label || '端末')}</div><div class="muted" style="font-size:11px;">${esc(d.deviceId.slice(0, 14))}… / 承認 ${esc(dt(d.approvedAt))}</div></div>
+      <button class="btn" type="button" data-revoke="${esc(d.deviceId)}" style="min-height:36px;padding:0 10px;">失効</button>
+    </div>`).join('');
+}
+
+async function openCodePanel(studentId) {
+  codePanelStudent = studentId;
+  const r = await api('/api/teacher/join-code', { method: 'POST', body: { studentId } });
+  const s = ((S && S.students) || []).find((x) => x.studentId === studentId);
+  $('#code-student').textContent = `${s ? s.name : studentId}（${studentId}）`;
+  $('#code-value').textContent = r.code;
+  $('#code-expires').textContent = `有効期限 ${dt(r.expiresAt)}（15分・1回だけ使えます）`;
+  $('#code-panel').style.display = 'block';
+  const devs = await api(`/api/teacher/devices?studentId=${encodeURIComponent(studentId)}`);
+  renderDevices(devs.devices || []);
+  $('#code-panel').scrollIntoView({ block: 'nearest' });
+}
+
+document.addEventListener('click', async (e) => {
+  const jc = e.target.closest('[data-join-code]');
+  if (jc) { try { await openCodePanel(jc.dataset.joinCode); } catch (err) { toast('発行できません: ' + err.message); } return; }
+  const rv = e.target.closest('[data-revoke]');
+  if (rv && codePanelStudent) {
+    if (!confirm('この端末を失効させますか（その端末は即ログアウトになります）')) return;
+    try {
+      await api('/api/teacher/device-revoke', { method: 'POST', body: { studentId: codePanelStudent, deviceId: rv.dataset.revoke } });
+      const devs = await api(`/api/teacher/devices?studentId=${encodeURIComponent(codePanelStudent)}`);
+      renderDevices(devs.devices || []); toast('端末を失効させました');
+    } catch (err) { toast('失効できません: ' + err.message); }
+    return;
+  }
+  if (e.target.id === 'code-close') { $('#code-panel').style.display = 'none'; codePanelStudent = null; }
+});
+
+$('#code-print').addEventListener('click', () => {
+  const w = window.open('', '_blank');
+  if (!w) { toast('印刷用の画面を開けませんでした（ポップアップを許可してください）'); return; }
+  const name = $('#code-student').textContent;
+  const code = $('#code-value').textContent;
+  const exp = $('#code-expires').textContent;
+  w.document.write(`<!doctype html><meta charset="utf-8"><title>参加コード</title>
+    <div style="font-family:system-ui,sans-serif;padding:32px;max-width:420px;">
+      <div style="font-size:13px;color:#555;">ログイン用 参加コード</div>
+      <div style="font-size:15px;font-weight:700;margin-top:6px;">${esc(name)}</div>
+      <div style="font-family:ui-monospace,monospace;font-size:40px;letter-spacing:8px;margin:14px 0;">${esc(code)}</div>
+      <div style="font-size:12px;color:#555;">${esc(exp)}</div>
+      <div style="font-size:12px;color:#555;margin-top:10px;">この紙は1回だけ使えます。人に見せないでください。</div>
+    </div>`);
+  w.document.close(); w.print();
+});
+
+$('#device-logout-all').addEventListener('click', async () => {
+  if (!codePanelStudent) return;
+  if (!confirm('この生徒の全端末をログアウトさせますか（再ログインには新しい参加コードが必要です）')) return;
+  try {
+    await api('/api/teacher/logout-all', { method: 'POST', body: { studentId: codePanelStudent } });
+    renderDevices([]); toast('全端末をログアウトしました');
+  } catch (err) { toast('失敗: ' + err.message); }
+});
 
 $$('nav button').forEach((b) => b.addEventListener('click', () => {
   $$('nav button').forEach((x) => x.classList.remove('active'));
