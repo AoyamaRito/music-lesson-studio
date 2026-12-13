@@ -393,7 +393,10 @@ async function handle(req, res) {
     // @why: p === '/api/me'（末尾スラッシュ無し）も生徒APIとして取り扱う。startsWith('/api/me/') だけだと
     //   GET /api/me（自分の情報・次のレッスン表示の入口）が 404 not found になり、画面ヘッダが常に「ログインが必要」になる。
     if (p === '/api/me' || p.startsWith('/api/me/') || p === '/api/bookings' || p.startsWith('/api/bookings/') || p.startsWith('/api/applications/')) {
-      return handleStudentApi(req, res, url, p);
+      // @why: [2026-12-13] await 無しで返すと、生徒API内の ApiError がここの try/catch を素通りし
+      //   未処理の Promise 拒否としてプロセスごと落ちる（実測: 過去日1件の POST でサーバ即死）。
+      //   入力検証エラーは日常的に起きるので、1リクエストの誤りで全生徒の画面が止まってはならない。
+      return await handleStudentApi(req, res, url, p);
     }
     if (req.method === 'POST') {
       const body = await readBody(req);

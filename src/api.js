@@ -34,6 +34,20 @@ function reqStr(obj, key, what) {
   return v;
 }
 
+/**
+ * 予約候補・確定日時が「実行時点より未来」であることを検査する。
+ * @why: [2026-12-13] 実証（200人生徒の12ヶ月運転）で「過去日でも 201 が返る」穴が出た。
+ *   過去枠を確定できると、回数券が黙って消化され、カレンダーには来ない行だけが残る。
+ *   生徒側からは「消えた」ように見え、先生側からは原因不明の残数不足になる＝現実では致命的。
+ *   比較は瞬間（epoch ms）で行う（Z 表記と +09:00 表記の同一瞬間を別扱いにしない）。
+ * @tags: SPEC, VALIDATION, PAST_DATETIME
+ */
+function assertNotPast(datetime, at, what) {
+  const nowMs = iso(at) ? Date.parse(at) : Date.now();
+  if (Date.parse(datetime) <= nowMs) {
+    throw new ApiError('PAST_DATETIME', `${what}が過去の日時です（${datetime}）。未来の日時を指定してください`);
+  }
+}
 /** 共通ビュー: 正本イベント列から各プロジェクションを組み立てる（読み取り専用） */
 function buildView(store) {
   const events = store.allEvents();
@@ -154,6 +168,7 @@ function submitReservation(store, p, { at, actor, eventId, idempotencyKey } = {}
   }
   for (const dt of p.candidateDatetimes) {
     if (!iso(dt)) throw new ApiError('INVALID_INPUT', `候補日時が不正: ${dt}`);
+    assertNotPast(dt, at, '希望候補'); // 過去枠の申請を入口で止める
   }
   // @why: 重複候補を黙って排除すると、投影上 candidates と hopeCount の整合が崩れる
   //   （検収レポート穴#4）。重複は入力エラーとして受理しない。
@@ -194,7 +209,10 @@ function requestChange(store, p, { at, actor } = {}) {
   if (!Array.isArray(p.candidateDatetimes) || p.candidateDatetimes.length === 0) {
     throw new ApiError('NO_CANDIDATES', '変更先候補が1件もありません');
   }
-  for (const dt of p.candidateDatetimes) if (!iso(dt)) throw new ApiError('INVALID_INPUT', `候補日時が不正: ${dt}`);
+  for (const dt of p.candidateDatetimes) {
+    if (!iso(dt)) throw new ApiError('INVALID_INPUT', `候補日時が不正: ${dt}`);
+    assertNotPast(dt, at, '変更先候補'); // 過去枠への振替を入口で止める
+  }
   if (new Set(p.candidateDatetimes).size !== p.candidateDatetimes.length) {
     throw new ApiError('INVALID_INPUT', '候補日時の重複は不可');
   }
@@ -270,6 +288,7 @@ function confirmReservation(store, p, { at, actor } = {}) {
   reqStr(p, 'studentId', '生徒ID');
   reqStr(p, 'reservationId', '予約ID');
   if (!iso(p.datetime)) throw new ApiError('INVALID_INPUT', '授業日時が不正');
+  assertNotPast(p.datetime, at, '授業日時'); // 過去日時を確定させない（券が黙って消える穴）
   if (p.minutes !== 60 && p.minutes !== 120) throw new ApiError('INVALID_INPUT', 'minutes は 60 または 120');
   const { booking } = buildView(store);
   if (booking.reservations[p.reservationId]) throw new ApiError('DUPLICATE', 'reservationId 既使用（冪等拒否）');
@@ -319,6 +338,7 @@ function confirmChange(store, p, { at, actor } = {}) {
   reqStr(p, 'newReservationId', '変更先予約ID');
   reqStr(p, 'changeId', '変更ID');
   if (!iso(p.newDatetime)) throw new ApiError('INVALID_INPUT', '変更先日時が不正');
+  assertNotPast(p.newDatetime, at, '変更先日時');
   const { booking } = buildView(store);
   const r = booking.reservations[p.reservationId];
   if (!r) throw new ApiError('NOT_FOUND', '元予約が存在しない');
