@@ -584,11 +584,15 @@ const FRUITS = ['melon', 'orange', 'grape', 'pear'];
 function fruitQuotaOf(month, fruit) {
   const quota = (S && S.booking && S.booking.fruitQuota) || {};
   const usage = (S && S.booking && S.booking.fruitUsage) || {};
-  const qk = Object.keys(quota).find((k) => k.startsWith(month + '|') && k.endsWith('|' + fruit));
-  const uk = Object.keys(usage).find((k) => k.startsWith(month + '|') && k.endsWith('|' + fruit));
-  const limit = qk === undefined ? null : quota[qk];   // null = 無制限
-  const used = uk === undefined ? 0 : usage[uk];
-  return { limit, used, remaining: limit === null ? Infinity : Math.max(0, limit - used), exhausted: limit !== null && used >= limit };
+  const manual = (S && S.booking && S.booking.fruitManual) || {};
+  const k = `${month}|${fruit}`;
+  const limit = k in quota ? quota[k] : null;   // null = 無制限
+  // @why: [2026-12-13] 分子（消化数）は予約の自動計算だけだと、電話受付・外部サイト・体験など
+  //   システム外で消化した枠を反映できない。自動＋手動を合算して「分子」とする。
+  const auto = usage[k] || 0;
+  const hand = manual[k] || 0;
+  const used = auto + hand;
+  return { limit, used, auto, hand, remaining: limit === null ? Infinity : Math.max(0, limit - used), exhausted: limit !== null && used >= limit };
 }
 function isFruitExhausted(slotKey, status) {
   if (!FRUITS.includes(status)) return false;
@@ -632,26 +636,38 @@ function renderSlotMap() {
   t.innerHTML = html + '</tbody>';
   // フルーツ定員の表示と設定（消化/定員 = 「4/5」形式）
   const qr = $('#quota-row'); if (qr) {
+    // 入力中（フォーカスが中にある）は再描画しない。60秒の自動更新や再描画で
+    // 打った数字が消える／フォーカスが飛ぶのを防ぐ。
+    const ae = (typeof document !== 'undefined' && document.activeElement) || null;
+    if (ae && ae.closest && ae.closest('#quota-row')) { renderWeekCal(); return; }
+    // @why: [2026-12-13] ユーザー指摘「分子が入れられない」→ 分数の分子（消化）も分母（定員）も
+    //   その場で入力できるようにする。分子＝自動消化（予約から算出）＋手動（外部受付など）、
+    //   分母＝今月の上限（空欄は無制限）。入力中は再描画で消えないよう、フォーカス中は触らない。
     qr.innerHTML = FRUIT_CYCLE.slice(1, 5).map((f) => {
-      const usage = (S && S.booking && S.booking.fruitUsage) || {};
-      const quota = (S && S.booking && S.booking.fruitQuota) || {};
-      const key = Object.entries(quota).find(([k]) => k.endsWith('|' + f) && k.startsWith(slotmapMonth));
-      const lim = key ? key[1] : '';
-      const used = Object.entries(usage).find(([k]) => k.endsWith('|' + f) && k.startsWith(slotmapMonth));
-      const u = used ? used[1] : 0;
-      const exhausted = lim !== '' && u >= Number(lim);
+      const q = fruitQuotaOf(slotmapMonth, f);
+      const lim = q.limit === null ? '' : q.limit;
+      const exhausted = q.exhausted;
       return `<label class="f" style="display:flex;align-items:center;gap:4px;${exhausted ? 'padding:2px 6px;border:2px solid var(--danger);border-radius:8px;' : ''}">${FRUIT_MARK[f]} `
-        + `<span style="font-size:13px;${exhausted ? 'color:var(--danger);font-weight:700;' : ''}">${u}${lim !== '' ? ' / ' + lim : ''}${exhausted ? ' 満' : ''}</span>`
-        + `<input type="number" min="0" value="${lim}" data-fruit="${f}" style="width:52px;" placeholder="無制限"></label>`;
+        + `<input type="number" min="0" value="${q.hand}" data-fruit-num="${f}" aria-label="${f} の手動消化数（分子）" title="分子: 手動の消化数（電話受付・外部サイトなど）" style="width:46px;">`
+        + `<span style="font-size:13px;${exhausted ? 'color:var(--danger);font-weight:700;' : ''}">/</span>`
+        + `<input type="number" min="0" value="${lim}" data-fruit="${f}" aria-label="${f} の今月の定員（分母）" title="分母: 今月の上限（空欄=無制限）" style="width:52px;" placeholder="無制限">`
+        + `<span class="muted" style="font-size:11px;${exhausted ? 'color:var(--danger);font-weight:700;' : ''}">（自動 ${q.auto}${exhausted ? '・満' : ''}）</span></label>`;
     }).join('') + '<button class="btn quiet" id="quota-save">定員を保存</button>';
     $('#quota-save').addEventListener('click', async () => {
-      let n = 0;
+      let n = 0, err = 0;
       for (const inp of $$('#quota-row input[data-fruit]')) {
         const f = inp.dataset.fruit;
         const v = inp.value.trim();
-        try { await api('/api/teacher/fruit-quota', { month: slotmapMonth, fruit: f, limit: v === '' ? null : Number(v) }); n++; } catch (e) { toast('定員保存失敗: ' + e.message); }
+        try { await api('/api/teacher/fruit-quota', { month: slotmapMonth, fruit: f, limit: v === '' ? null : Number(v) }); n++; }
+        catch (e) { err++; toast('定員保存失敗: ' + e.message); }
       }
-      $('#bulk-result').textContent = `${n}件の定員を保存しました`;
+      for (const inp of $$('#quota-row input[data-fruit-num]')) {
+        const f = inp.dataset.fruitNum;
+        const v = inp.value.trim();
+        try { await api('/api/teacher/fruit-usage', { month: slotmapMonth, fruit: f, manual: v === '' ? 0 : Number(v) }); n++; }
+        catch (e) { err++; toast('分子の保存失敗: ' + e.message); }
+      }
+      $('#bulk-result').textContent = `${n}件を保存しました${err ? `（失敗 ${err} 件）` : ''}`;
       refresh();
     });
   }

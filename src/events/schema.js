@@ -67,6 +67,10 @@ const EVENT_TYPES = {
   LESSON_TEACHER_ABSENT: 'LESSON_TEACHER_ABSENT',           // 先生都合（消化せず同長振替）
   LATE_NOTICE_RECORDED: 'LATE_NOTICE_RECORDED',
   FRUIT_QUOTA_SET: 'FRUIT_QUOTA_SET', // フルーツ別・月の定員（例: 今月スイカは2つまで）
+  // @why: [2026-12-13] ユーザー指摘「分子が入れられない」— 消化数（分子）は予約から自動計算するだけだと、
+  //   電話受付・外部サイト・体験などの「システム外で消化した枠」を反映できない。手動の消化数を
+  //   別イベントとして持つ（自動計算は消さず、合算して表示・上限判定する）。
+  FRUIT_USAGE_SET: 'FRUIT_USAGE_SET', // フルーツ別・月の手動消化数（外部受付など）
   GAVE_UP: 'GAVE_UP',         // 予約断念の記録（実証移植: 事務がフォローできるように残す）             // 事前連絡（手動フラグ・Q13 仮採用）
   CLOSURE_REGISTERED: 'CLOSURE_REGISTERED',                 // 休業日登録
   CLOSURE_HANDLED: 'CLOSURE_HANDLED',                       // 休業影響分の選択一括処理
@@ -143,6 +147,7 @@ const REQUIRED_PAYLOAD = {
   // limit: 'number|null' — null は「定員なし（無制限）」= 定員解除を表す（@why: 上限の解除を
   //   イベントで表現できないと「一度設定した定員を外せない」運用上の詰まりになる）
   [EVENT_TYPES.FRUIT_QUOTA_SET]: { month: 'string', fruit: 'string', limit: 'number|null' },
+  [EVENT_TYPES.FRUIT_USAGE_SET]: { month: 'string', fruit: 'string', manual: 'number' },
   [EVENT_TYPES.GAVE_UP]: { studentId: 'string' }, // wantedDate/reason は任意
   [EVENT_TYPES.NOTIFICATION_QUEUED]:  { notificationId: 'string', kind: 'string', recipientId: 'string', layers: 'array' },
   [EVENT_TYPES.NOTIFICATION_SENT]:    { notificationId: 'string', layer: 'string', attempt: 'number' },

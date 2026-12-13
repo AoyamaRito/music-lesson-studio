@@ -105,6 +105,7 @@ function projectBooking(events) {
     slotAvailability: {}, // slotKey('YYYY-MM-DDTHH:MM') -> 'open'(受入可) | 'closed'(未開放・空き) | 'ng'(講師OK) | フルーツ(グループ)
     fruitQuota: {},      // 'YYYY-MM|fruit' -> limit（その月にフルーツ枠を消化してよい上限。@why: 予備枠を残すため）
     fruitUsage: {},      // 'YYYY-MM|fruit' -> 確定済み数（フルーツ枠を消化した数。上限と突き合わせる）
+    fruitManual: {},     // 'YYYY-MM|fruit' -> 手動の消化数（電話受付・外部サイト等、システム外で消化した枠）
     studentNg: {},       // `${studentId}|${datetime}` -> 1（生徒のNG。振替候補から外す）
     carryovers: [],      // EXPIRY_CARRYOVER_ISSUED の記録
     lost: [],            // EXPIRY_LOST の記録
@@ -354,6 +355,11 @@ function projectBooking(events) {
       }
 
       // --- フルーツ定員（例: 今月スイカ枠は2つまで消化。残りは予備として保持） ---
+      case EVENT_TYPES.FRUIT_USAGE_SET: {
+        // 手動の消化数（分子）。予約由来の自動計算はそのまま残し、合算して上限判定する。
+        state.fruitManual[`${p.month}|${p.fruit}`] = p.manual;
+        break;
+      }
       case EVENT_TYPES.FRUIT_QUOTA_SET: {
         // @why: 同じフルーツの枠が複数あっても「今月は N 枠まで」にできる。
         //   上限を超えた分の枠は開いたまま残る（どこか開けておきたいときに使える）。

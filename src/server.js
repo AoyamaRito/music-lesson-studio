@@ -171,7 +171,7 @@ function apiGetState() {
     reservations: allConfirmed.map((r) => ({ reservationId: r.reservationId, studentId: r.studentId, studentName: nameOf(r.studentId), datetime: r.datetime, minutes: r.minutes, status: r.status })),
     slotAvailability: state.booking.slotAvailability || {},
     // フルーツ定員の消化状況（ぬりえUIの「2/2」表示用）
-    booking: { fruitQuota: state.booking.fruitQuota || {}, fruitUsage: state.booking.fruitUsage || {} },
+    booking: { fruitQuota: state.booking.fruitQuota || {}, fruitUsage: state.booking.fruitUsage || {}, fruitManual: state.booking.fruitManual || {} },
     studentNg: Object.keys(state.booking.studentNg || {}).map((k) => { const [studentId, datetime] = k.split('|'); return { studentId, datetime }; }),
   };
 }
@@ -422,6 +422,8 @@ async function handle(req, res) {
           return { ok: true, applied, skipped };
         },
         '/api/teacher/fruit-quota': (b) => { const { store: st2 } = snapshot(); return api.setFruitQuota(st2, { month: b.month, fruit: b.fruit, limit: b.limit }, { at: new Date().toISOString() }); },
+        // 分子（消費数）の手動入力。電話受付・外部サイト等の消化を反映する。
+        '/api/teacher/fruit-usage': (b) => { const { store: st2 } = snapshot(); return api.setFruitManualUsage(st2, { month: b.month, fruit: b.fruit, manual: b.manual }, { at: new Date().toISOString() }); },
       };
       const fn = map[p];
       if (fn) {

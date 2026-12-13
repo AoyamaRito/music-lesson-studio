@@ -50,7 +50,7 @@ export function projectReservations(events) {
   const state = {
     submissions: {}, reservations: {}, slots: {}, closures: {},
     generatedSlots: {}, touchedSlots: {}, conflicts: [], notifications: [], seq: 0,
-    fruitQuota: {}, fruitUsage: {},
+    fruitQuota: {}, fruitUsage: {}, fruitManual: {},
   };
   const tickets = new Map();
   const ensureTicket = (grantId, p) => {
@@ -152,6 +152,11 @@ export function projectReservations(events) {
           datetime: p.datetime, slotKey: p.slotKey || null, status: 'CONFIRMED',
           ticketGrantId: t.grantId, changeId: p.changeId || null, agreedBy: p.agreedBy || null,
         };
+        break;
+      }
+      case 'FRUIT_USAGE_SET': {
+        // 手動の消化数（分子）。予約由来の自動計算は残し、合算して上限判定する（正系投影と同じ）。
+        state.fruitManual[`${p.month}|${p.fruit}`] = p.manual;
         break;
       }
       case 'FRUIT_QUOTA_SET': {

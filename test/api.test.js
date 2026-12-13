@@ -288,3 +288,23 @@ test('一括枠設定（バケツ・元に戻す用）: まとめて反映され
   assert.equal(applied.length, 2);
   assert.deepEqual(skipped, ['SLOT_CONFLICT']);
 });
+
+test('フルーツの分子（手動消化）を入力でき、上限判定に合算される', () => {
+  const store = tmpStore(); seed(store);
+  const atx = '2025-06-05T10:00:00+09:00';
+  api.setFruitQuota(store, { month: '2025-06', fruit: 'melon', limit: 3 }, { at: atx });
+  // 自動消化0 + 手動2 → 実効2（残り1）
+  api.setFruitManualUsage(store, { month: '2025-06', fruit: 'melon', manual: 2 }, { at: atx });
+  let v = api.buildView(store).booking;
+  assert.equal(v.fruitManual['2025-06|melon'], 2);
+  assert.equal(api.usedOfFruit(v, '2025-06', 'melon'), 2);
+  // 手動を3にすると定員に到達（残り0）
+  api.setFruitManualUsage(store, { month: '2025-06', fruit: 'melon', manual: 3 }, { at: atx });
+  v = api.buildView(store).booking;
+  assert.equal(api.usedOfFruit(v, '2025-06', 'melon'), 3);
+  // 同一値の再送は冪等
+  assert.equal(api.setFruitManualUsage(store, { month: '2025-06', fruit: 'melon', manual: 3 }, { at: atx }).idempotent, true);
+  // 0 に戻せる（解除）
+  api.setFruitManualUsage(store, { month: '2025-06', fruit: 'melon', manual: 0 }, { at: atx });
+  assert.equal(api.usedOfFruit(api.buildView(store).booking, '2025-06', 'melon'), 0);
+});

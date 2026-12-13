@@ -281,7 +281,7 @@ function confirmReservation(store, p, { at, actor } = {}) {
     if (['melon','orange','grape','pear'].includes(av)) {
       const month = p.datetime.slice(0, 7);
       const limit = booking.fruitQuota[`${month}|${av}`];
-      const used = booking.fruitUsage[`${month}|${av}`] || 0;
+      const used = usedOfFruit(booking, month, av);
       if (limit != null && used >= limit) {
         throw new ApiError('FRUIT_QUOTA_EXCEEDED', `${av} 枠の定員（今月 ${limit} 件まで）に達しています。この枠は予備として保持されます`);
       }
@@ -472,6 +472,23 @@ function logGaveUp(store, p, { at, actor } = {}) {
  *  @why: [2026-12-13] フルーツは優先度ではなく「グループ+定員」。同じフルーツの枠が4つあって
  *    定員2なら、2枠だけ消化して残りは先生のプライベート時間として残る（どこか開けておける）。
  */
+// 実効の消化数（分子）= 予約から自動計算した数 + 手動で入れた数（外部受付など）
+function usedOfFruit(booking, month, fruit) {
+  const k = `${month}|${fruit}`;
+  return (booking.fruitUsage[k] || 0) + (booking.fruitManual[k] || 0);
+}
+
+function setFruitManualUsage(store, p, { at, actor } = {}) {
+  if (!/^\d{4}-\d{2}$/.test(p.month || '')) throw new ApiError('INVALID_INPUT', "month は 'YYYY-MM' 形式であること");
+  if (!['melon','orange','grape','pear'].includes(p.fruit)) throw new ApiError('INVALID_INPUT', "fruit は 'melon'|'orange'|'grape'|'pear'");
+  if (!Number.isInteger(p.manual) || p.manual < 0) throw new ApiError('INVALID_INPUT', 'manual は 0 以上の整数（手動の消化数）');
+  // set の冪等 = 現在値と同じなら何もしない / 違うなら必ず反映（FRUIT_QUOTA_SET と同じ扱い）
+  const cur = buildView(store).booking.fruitManual[`${p.month}|${p.fruit}`];
+  if ((cur === undefined ? 0 : cur) === p.manual) return { ok: true, idempotent: true, events: [] };
+  return commit(store, draft(EVENT_TYPES.FRUIT_USAGE_SET, { month: p.month, fruit: p.fruit, manual: p.manual },
+    { at, actor: actor || 'teacher', reason: `フルーツ手動消化: ${p.fruit} ${p.month} は ${p.manual} 件`, key: `fruitusage:${p.month}:${p.fruit}:${store.allEvents().length}` }));
+}
+
 function setFruitQuota(store, p, { at, actor } = {}) {
   if (!/^\d{4}-\d{2}$/.test(p.month || '')) throw new ApiError('INVALID_INPUT', "month は 'YYYY-MM' 形式であること");
   if (!['melon','orange','grape','pear'].includes(p.fruit)) throw new ApiError('INVALID_INPUT', "fruit は 'melon'|'orange'|'grape'|'pear'");
@@ -696,7 +713,7 @@ function suggestChangeCandidates(store, p, { at } = {}) {
   const fruitQuota = {};
   for (const f of ['melon','orange','grape','pear']) {
     const limit = booking.fruitQuota[`${month}|${f}`];
-    if (limit != null) fruitQuota[f] = { used: booking.fruitUsage[`${month}|${f}`] || 0, limit };
+    if (limit != null) fruitQuota[f] = { used: usedOfFruit(booking, month, f), limit };
   }
   return { ok: true, reservationId: r.reservationId, candidates: out.slice(0, 3), fruitQuota };
 }
@@ -709,7 +726,7 @@ module.exports = {
   buildView,
   // 生徒
   getRemaining, getMyReservations, getMyInvoices, submitReservation, withdrawCandidate, requestChange, cancelReservation,
-  withdrawStudent, requestRefund, completeRefund, logGaveUp, queueNotice, setFruitQuota,
+  withdrawStudent, requestRefund, completeRefund, logGaveUp, queueNotice, setFruitQuota, setFruitManualUsage, usedOfFruit,
   setStudentNg, clearStudentNg, suggestChangeCandidates,
   // 先生
   approveSubmission, confirmReservation, confirmChange, dailyExecuteAll, recordPayment, issueReceipt,
