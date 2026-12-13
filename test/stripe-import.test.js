@@ -239,3 +239,67 @@ test('プラン推測: 自由文から金額を推測せず、明示（payPlan�
   }
 });
 // <<< /BLOCK review
+
+// >>> BLOCK rebill type=module
+// 残穴2: 同月に再請求があると入金が入らない → 未入金の請求へ優先的に充てる
+test('同月に再請求（未入金）があれば、その請求へ充てる', () => {
+  withData(({ imp, read, dir }) => {
+    imp.applyRows(imp.normalize(csv('"pi_a1","12000","jpy","2026-12-01 00:00:00","Paid","hana@example.test","S1"')));
+    // 先生が同月の再請求を作る
+    const { EventStore, newEventId } = require('../src/events/store');
+    const { EVENT_TYPES } = require('../src/events/schema');
+    const store = new EventStore(require('path').join(dir, 'events.jsonl'));
+    store.append({ eventId: newEventId(), type: EVENT_TYPES.INVOICE_REBILL, occurredAt: new Date().toISOString(), actor: 'teacher', reason: '再請求', payload: { studentId: 'S1', invoiceId: 'INV-S1-2026-12-R', month: '2026-12', amount: 12000, rebillOf: 'INV-S1-2026-12' } });
+    const r = imp.applyRows(imp.normalize(csv('"pi_a2","12000","jpy","2026-12-10 00:00:00","Paid","hana@example.test","S1"')));
+    assert.equal(r.created, 1, '再請求分として入る');
+    const st = read();
+    assert.equal(st.invoicing.byInvoice['INV-S1-2026-12-R'].paidAmount, 12000);
+  });
+});
+
+test('同月の請求が全て入金済みなら、黙って過入金にせず人へ回す', () => {
+  withData(({ imp }) => {
+    imp.applyRows(imp.normalize(csv('"pi_b1","12000","jpy","2026-12-01 00:00:00","Paid","hana@example.test","S1"')));
+    const r = imp.applyRows(imp.normalize(csv('"pi_b2","12000","jpy","2026-12-20 00:00:00","Paid","hana@example.test","S1"')));
+    assert.equal(r.created, 0);
+    assert.equal(r.needsAttention, 1);
+    assert.match(r.skipped[0].reason, /全て入金済み/);
+  });
+});
+
+test('手動の紐付け（stripe-bind.json）で突合できる。推測ではなく対応表', () => {
+  withData(({ imp, read, dir }) => {
+    fs.writeFileSync(require('path').join(dir, 'stripe-bind.json'), JSON.stringify({ pi_c1: 'S2' }));
+    const r = imp.applyRows(imp.normalize(csv('"pi_c1","16000","jpy","2026-12-01 00:00:00","Paid","other@example.test",""')));
+    assert.equal(r.created, 1);
+    assert.equal(r.needsAttention, 0);
+    assert.equal(read().invoicing.byInvoice['INV-S2-2026-12'].paidAmount, 16000);
+  });
+});
+
+test('支払いリンクに email を載せる（第二の突合キー）', () => {
+  const stripePath = require.resolve('../src/stripe');
+  process.env.STRIPE_LINK_STANDARD = 'https://buy.stripe.com/s';
+  delete require.cache[stripePath];
+  try {
+    const stripe = require('../src/stripe');
+    const u = new URL(stripe.payLinkFor({ studentId: 'S1', plan: '60分x月3回', email: 'Hana@Example.test' }));
+    assert.equal(u.searchParams.get('prefilled_email'), 'Hana@Example.test');
+  } finally { delete process.env.STRIPE_LINK_STANDARD; delete require.cache[stripePath]; }
+});
+// <<< /BLOCK rebill
+
+// >>> BLOCK cli type=module
+// --bind は `--bind x=S3` と `--bind=x=S3` の両方を受ける（片方だけだと黙って無視される）
+test('CLI: --bind の2形式を解釈し、対応表に保存する', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ms-cli-'));
+  fs.writeFileSync(path.join(dir, 'master.json'), JSON.stringify({ students: [{ studentId: 'S1', name: 'A' }] }));
+  const { execFileSync } = require('node:child_process');
+  const cli = path.join(__dirname, '..', 'tools', 'stripe-import.js');
+  const env = { ...process.env, MusicStudio_DATA: dir };
+  execFileSync('node', [cli, '--bind', 'pi_1=S1'], { env });
+  execFileSync('node', [cli, '--bind=pi_2=S1'], { env });
+  const map = JSON.parse(fs.readFileSync(path.join(dir, 'stripe-bind.json'), 'utf8'));
+  assert.deepEqual(map, { pi_1: 'S1', pi_2: 'S1' });
+});
+// <<< /BLOCK cli

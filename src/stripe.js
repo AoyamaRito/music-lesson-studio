@@ -44,7 +44,13 @@ function payLinkFor(student) {
   const base = PLAN_LINKS[key];
   if (!base) return null;
   const u = new URL(base);
+  // @why: [2026-12-13] 突合の第一キー。これが無い入金はメールでしか拾えず、メールも無いと
+  //   「誰の入金か分からない」まま人に残る（精査の残穴4）。
   u.searchParams.set('client_reference_id', String(student.studentId));
+  // @why: [2026-12-13] 第二キーを確実に載せる。Stripe は prefilled_email を Checkout の
+  //   メール欄初期値に使い、そのまま決済なら payment に customer_email が入る。
+  //   これで「リンクを手で開いた／client_reference_id が落ちた」入金も生徒に戻せる。
+  if (student.email) u.searchParams.set('prefilled_email', String(student.email));
   return u.toString();
 }
 

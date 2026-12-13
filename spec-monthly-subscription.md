@@ -49,6 +49,17 @@
 | `tools/stripe-import.js` | Stripe の CSV/JSON を取り込み、`INVOICE`（補完）→`PAYMENT` を記録 |
 | 生徒画面「請求」タブ | 「月謝をカードで支払う」ボタン1つ（カード入力欄は作らない） |
 
+突合の3段（2026-12-13 精査で追加）:
+
+1. `client_reference_id`（リンク生成時に生徒IDを必ず入れる）
+2. `prefilled_email`（マスタに email があれば Checkout のメール欄に初期値を載せる）
+3. `data/stripe-bind.json` の手動紐付け（`node tools/stripe-import.js --bind pi_xxx=S3`）
+   自動で当たらない入金を**推測で埋めずに人が1行で確定**し、再実行で取り込む
+
+同月に複数請求（再請求 `INVOICE_REBILL`・分割）がある場合:
+その月の請求のうち**未入金で金額が収まるもの**へ充てる。全て入金済みなら過入金にせず人へ回す。
+請求の補完IDは「生徒×月」で固定（決済ごとに別IDにすると二重請求を静かに受け入れてしまう）。
+
 取込の規律:
 
 - 冪等: `providerTxId = stripe:<payment id>`。同じ CSV を何度流しても二重入金しない

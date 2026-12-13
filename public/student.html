@@ -473,9 +473,13 @@ function renderInvoices(d){
     <div class="row"><div><div class="t">${esc(v.month)}</div><div class="meta">¥${v.amount}${v.paidAmount?'（入金 ¥'+v.paidAmount+'）':''}</div></div>
     <span class="badge ${invoicePaid(v)?'ok':'no'}">${invoicePaid(v)?'入金済':'未入金'}</span></div>`).join('')||'<p class="note">請求はありません。</p>';
 }
+/* @why: [2026-12-13] 手段コードをそのまま出すと生徒に 'manual' 'direct_debit' が読める。
+   表示名へ寄せる（未知のコードはそのまま出す＝握りつぶさない）。 */
+const PAY_METHOD_LABEL={card:'カード',manual:'窓口',cash:'現金',direct_debit:'口座振替',convenience:'コンビニ',transfer:'振込'};
+function payMethodLabel(m){ return PAY_METHOD_LABEL[m] || m || '—'; }
 function renderPayments(d){
   $('#paymentList').innerHTML=(d.payments||[]).map(p=>`
-    <div class="row"><div class="t">${esc(p.paidOn)}</div><span class="meta">¥${p.amount}・${esc(p.method)}</span></div>`).join('')||'<p class="note">入金履歴はありません。</p>';
+    <div class="row"><div class="t">${esc(p.paidOn)}</div><span class="meta">¥${p.amount}・${esc(payMethodLabel(p.method))}</span></div>`).join('')||'<p class="note">入金履歴はありません。</p>';
 }
 
 /* PWA通知（iOS: タップ起点のみ許可リクエスト可） */

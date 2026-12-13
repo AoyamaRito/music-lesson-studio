@@ -132,8 +132,14 @@ function normalize(text) {
 // <<< /BLOCK csv
 
 // >>> BLOCK resolve type=function
+/** 手動の紐付け（data/stripe-bind.json: {"pi_xxx":"S3"}）。取込の後に人が1行足して再実行できる */
+function loadBindings(file = bindFile()) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return {}; }
+}
+function bindFile() { return path.join(dataDir(), 'stripe-bind.json'); }
+
 /** 行 → 生徒ID。推測はしない（当たらなければ null） */
-function resolveStudent(row, students) {
+function resolveStudent(row, students, bindings = {}) {
   const byId = new Map(students.map((s) => [String(s.studentId), s]));
   const byEmail = new Map(students.filter((s) => s.email).map((s) => [String(s.email).toLowerCase(), s]));
   if (row.reference) {
@@ -142,6 +148,10 @@ function resolveStudent(row, students) {
     if (byId.has(sid)) return { student: byId.get(sid), via: 'client_reference_id' };
   }
   if (row.email && byEmail.has(row.email)) return { student: byEmail.get(row.email), via: 'email' };
+  // @why: [2026-12-13] 自動で当たらない入金を人が1行で確定できる逃げ道（残穴4）。
+  //   推測ではない（人が書いた対応表）。当てた結果は via:'binding' として reason に残す。
+  const bound = bindings[row.id];
+  if (bound && byId.has(String(bound))) return { student: byId.get(String(bound)), via: 'binding' };
   return { student: null, via: null };
 }
 
@@ -165,6 +175,7 @@ function applyRows(rows, { dryRun = false } = {}) {
   const store = new EventStore(eventsFile());
   const master = (() => { try { return JSON.parse(fs.readFileSync(masterFile(), 'utf8')); } catch { return { students: [] }; } })();
   const students = master.students || [];
+  const bindings = loadBindings();
   // needsAttention: 「人が見ないと入金が欠ける」種類の未処理（推測で埋めない分）。
   const result = { created: 0, duplicates: 0, skipped: [], needsAttention: 0, errors: [] };
   // @why: [2026-12-13] 既存イベントだけでなく、この実行で積んだ分も集合に入れる。
@@ -183,7 +194,7 @@ function applyRows(rows, { dryRun = false } = {}) {
       continue;
     }
 
-    const { student, via } = resolveStudent(row, students);
+    const { student, via } = resolveStudent(row, students, bindings);
     if (!student) { result.skipped.push({ id: row.id, amount: row.amount, reason: '生徒を特定できない（reference も email も不一致）' }); result.needsAttention += 1; continue; }
 
     const providerTxId = `stripe:${row.id}`;
@@ -194,13 +205,32 @@ function applyRows(rows, { dryRun = false } = {}) {
     }
 
     const month = monthOfJst(row.created);
-    const invoiceId = `INV-${student.studentId}-${month}`;
     const state = rebuildAll(events);
-    const inv = state.invoicing.byInvoice[invoiceId];
+    // @why: [2026-12-13] 「その月の請求は1本」と決め打つと、同月に再請求（INVOICE_REBILL）や
+    //   分割請求がある教室で入金が入らなくなる（精査の残穴2）。その月の請求を全部見て、
+    //   ①未入金で金額が合う請求 ②無ければ「その月に請求が1本も無い」時だけ補完、の順に決める。
+    const ofMonth = Object.values(state.invoicing.byInvoice)
+      .filter((i) => i.studentId === student.studentId && i.month === month)
+      .sort((a, b) => (a.invoiceId < b.invoiceId ? -1 : 1));
+    const open = ofMonth.find((i) => i.status !== 'cancelled' && i.paidAmount < i.amount && i.paidAmount + row.amount <= i.amount);
+    // @why: [2026-12-13] 補完IDは「生徒×月」で決める（決済IDを混ぜない）。決済ごとに別IDにすると、
+    //   同じ月に2件入金が来た時に請求が2本できて二重請求を静かに受け入れてしまう。
+    //   月1本に固定すれば、2件目は「全て入金済み」として人に回る（fail-loud）。
+    const filledId = `INV-${student.studentId}-${month}`;
+    const inv = open || null;
 
-    if (inv && inv.status === 'cancelled') { result.skipped.push({ id: row.id, studentId: student.studentId, reason: '取消済み請求（返金運用へ）' }); continue; }
-    if (inv && inv.paidAmount >= inv.amount) { result.skipped.push({ id: row.id, studentId: student.studentId, reason: `請求 ${invoiceId} は既に全額入金済み（過入金を避ける）` }); continue; }
-    if (inv && inv.paidAmount + row.amount > inv.amount) { result.skipped.push({ id: row.id, studentId: student.studentId, reason: `過入金になる（請求 ${inv.amount} / 済 ${inv.paidAmount} / 入 ${row.amount}）` }); continue; }
+    if (ofMonth.length > 0 && !open) {
+      if (ofMonth.every((i) => i.status === 'cancelled')) {
+        result.skipped.push({ id: row.id, studentId: student.studentId, reason: `その月の請求 ${ofMonth.map((i) => i.invoiceId).join(',')} は取消済み（返金運用へ）` });
+      } else if (ofMonth.every((i) => i.paidAmount >= i.amount)) {
+        result.skipped.push({ id: row.id, studentId: student.studentId, reason: `その月の請求 ${ofMonth.map((i) => i.invoiceId).join(',')} は全て入金済み（再請求を作るか返金かを判断してください）` });
+      } else {
+        result.skipped.push({ id: row.id, studentId: student.studentId, reason: `過入金になる（請求 ${ofMonth.map((i) => `${i.invoiceId}:${i.paidAmount}/${i.amount}`).join(',')} / 入 ${row.amount}）` });
+      }
+      result.needsAttention += 1;
+      continue;
+    }
+    const invoiceId = open ? open.invoiceId : filledId;
 
     if (!dryRun) {
       if (!inv) {
@@ -229,14 +259,37 @@ function applyRows(rows, { dryRun = false } = {}) {
 // >>> BLOCK main type=function
 function main() {
   const args = process.argv.slice(2);
-  const file = args.find((a) => !a.startsWith('-'));
+  const file = args.find((a) => !a.startsWith('-') && !a.includes('='));
   const dryRun = args.includes('--dry-run');
+  // --bind pi_xxx=S3 : 自動で当たらなかった入金を人が確定する（推測ではなく対応表に書く）
+  // @why: [2026-12-13] `--bind x` と `--bind=x` の両方を受ける。片方だけだと黙って無視され、
+  //   紐付けたつもりで入金が入らない（実測で踏んだ）。
+  const binds = [];
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--bind') { if (args[i + 1]) { binds.push(args[i + 1]); i++; } continue; }
+    if (args[i].startsWith('--bind=')) binds.push(args[i].slice('--bind='.length));
+  }
+  if (binds.length) {
+    const map = loadBindings();
+    for (const b of binds) {
+      const [pid, sid] = b.split('=');
+      if (!pid || !sid) { console.error(`--bind の形式は pi_xxx=S3: ${b}`); process.exit(1); }
+      map[pid] = sid;
+    }
+    fs.writeFileSync(bindFile(), JSON.stringify(map, null, 2), 'utf8');
+    console.log(`紐付けを保存: ${bindFile()}（${Object.keys(map).length} 件）`);
+    if (!file) { console.log('続けて CSV を指定して再実行してください（取り込まれます）。'); return; }
+  }
   if (!file) {
-    console.log(`使い方: node tools/stripe-import.mjs <stripe.csv|stripe.json> [--dry-run]
+    console.log(`使い方: node tools/stripe-import.js <stripe.csv|stripe.json> [--dry-run] [--bind pi_x=S3]
 
   Stripe ダッシュボード → Payments → エクスポート（CSV）をそのまま食わせる。
-  突合は client_reference_id（Payment Link に生徒IDを渡す）→ 無ければ Customer Email。
-  冪等: providerTxId = stripe:<payment id>。同じファイルを何度流しても二重入金しない。`);
+  突合は client_reference_id（Payment Link に生徒IDを渡す）→ Customer Email → 手動の紐付け。
+  冪等: providerTxId = stripe:<payment id>。同じファイルを何度流しても二重入金しない。
+
+  突合できない入金を人が確定する:
+    node tools/stripe-import.js --bind pi_1234abcd=S3   （data/stripe-bind.json に保存）
+    node tools/stripe-import.js export.csv              （再実行で取り込まれる）`);
     process.exit(1);
   }
   const text = fs.readFileSync(file, 'utf8');
@@ -259,4 +312,4 @@ function main() {
 if (require.main === module) main();
 // <<< /BLOCK main
 
-module.exports = { parseCsv, normalize, resolveStudent, monthOfJst, applyRows };
+module.exports = { parseCsv, normalize, resolveStudent, monthOfJst, applyRows, loadBindings, bindFile };

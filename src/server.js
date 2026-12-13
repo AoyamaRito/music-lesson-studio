@@ -335,9 +335,12 @@ function apiPayment(body) {
   const inv = state.invoicing.byInvoice[body.invoiceId];
   if (!inv) return { error: 'invoice not found' };
   const providerTxId = body.providerTxId || `TX-${newEventId().slice(-10)}`;
+  // @why: [2026-12-13] method 未指定だと入金履歴が全件 'unknown' になっていた（精査の残穴1）。
+  //   画面から手段を選ばない手動入金は現金・振込の区別が付かないので 'manual' として残す
+  //   （'unknown' は「情報が無い」と「その他」の区別が付かず、集計の邪魔になる）。
   store.append({ ...makeEvent(EVENT_TYPES.PAYMENT, {
     invoiceId: body.invoiceId, amount: Number(body.amount), providerTxId,
-    ...(body.method ? { method: body.method } : {}),
+    method: body.method || 'manual',
   }, 'teacher', '入金の登録（決済事業者トランザクションIDで冪等）'), idempotencyKey: `pay:${providerTxId}` });
   return { invoiceId: body.invoiceId, providerTxId };
 }
