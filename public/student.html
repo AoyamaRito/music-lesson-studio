@@ -168,9 +168,11 @@ button.act.primary:hover{background:#c1121f;border-color:#c1121f;}
     <div class="card"><h2>請求</h2><div id="invoiceList"></div>
       <!-- @why: [2026-12-13] 決済は Stripe の固定リンク。カード情報はこの画面で一切入力しない（ホスト型へ遷移）。
            リンクはサーバが生徒ID入りで返す（UI に URL を直書きしない）。 -->
+      <!-- @why: [2026-12-13] サブスクのリンクは「開くたびに新しい契約を作れる」ため、入金済みでも
+           ボタンを出すと二重契約（二重請求）を生徒自身が起こせる。全請求が入金済みの時は出さない。 -->
       <div id="payLinkBox" class="hidden" style="margin-top:12px;">
         <a id="payLink" href="#" target="_blank" rel="noopener" style="display:inline-block;min-height:46px;line-height:46px;padding:0 20px;background:#c1121f;color:#fff;text-decoration:none;font-weight:700;border-radius:6px;">月謝をカードで支払う</a>
-        <p class="note" style="margin-top:8px;">カード情報はこの画面には入力しません（Stripe の決済画面に移動します）。</p>
+        <p class="note" style="margin-top:8px;">カード情報はこの画面には入力しません（Stripe の決済画面に移動します）。毎月の引き落としは最初の登録時に1度だけ行います。</p>
       </div>
     </div>
     <div class="card"><h2>入金履歴</h2><div id="paymentList"></div></div>
@@ -462,10 +464,16 @@ $('#btnSubmit').addEventListener('click',async(e)=>{
   btn.disabled=false;
 });
 
+/* @why: [2026-12-13] 精査で判明した不一致の修正。API は {month, amount, paidAmount, status} を返すのに
+   画面は {targetMonth, items, payment.status} を読んでいたため、請求一覧が「undefined月分」で描画に失敗し
+   空のまま、入金履歴用の /api/me/payments は存在せず常に空だった。API の実形状に合わせる（表示の構成は変えない）。 */
+function invoicePaid(v){ return v.status==='paid' || (v.paidAmount||0)>0 && (v.paidAmount||0)>=(v.amount||0); }
 function renderInvoices(d){
   $('#invoiceList').innerHTML=(d.invoices||[]).map(v=>`
-    <div class="row"><div><div class="t">${esc(v.targetMonth)}月分</div><div class="meta">${v.items.map(i=>esc(i.description)+' ¥'+i.amount).join(' / ')}</div></div>
-    <span class="badge ${v.payment.status==='PAID'?'ok':'no'}">${v.payment.status==='PAID'?'入金済':'未入金'}</span></div>`).join('')||'<p class="note">請求はありません。</p>';
+    <div class="row"><div><div class="t">${esc(v.month)}</div><div class="meta">¥${v.amount}${v.paidAmount?'（入金 ¥'+v.paidAmount+'）':''}</div></div>
+    <span class="badge ${invoicePaid(v)?'ok':'no'}">${invoicePaid(v)?'入金済':'未入金'}</span></div>`).join('')||'<p class="note">請求はありません。</p>';
+}
+function renderPayments(d){
   $('#paymentList').innerHTML=(d.payments||[]).map(p=>`
     <div class="row"><div class="t">${esc(p.paidOn)}</div><span class="meta">¥${p.amount}・${esc(p.method)}</span></div>`).join('')||'<p class="note">入金履歴はありません。</p>';
 }
@@ -499,11 +507,17 @@ async function loadAll(){
   try{remainData=await api('/api/me/remaining');renderRemain();}catch(e){}
   try{await loadBookings();}catch(e){}
   try{await loadNg();renderMySchedule();}catch(e){}
-  try{renderInvoices(await api('/api/me/invoices'));}catch(e){}
   try{
+    const inv=await api('/api/me/invoices');
+    renderInvoices(inv);
+    const list=inv.invoices||[];
+    // @why: [2026-12-13] サブスクのリンクは開くたびに新しい契約を作れる。全件入金済みなら出さない
+    //   （生徒自身が二重契約を起こすのを防ぐ）。請求0件＝入会直後は払える必要があるので出す。
+    const allPaid=list.length>0 && list.every(invoicePaid);
     const pl=await api('/api/me/pay-link');
-    if(pl && pl.url){ const a=$('#payLink'); if(a){ a.href=pl.url; $('#payLinkBox').classList.remove('hidden'); } }
+    if(pl && pl.url && !allPaid){ const a=$('#payLink'); if(a){ a.href=pl.url; $('#payLinkBox').classList.remove('hidden'); } }
   }catch(e){/* リンク未設定でも他の機能は止めない */}
+  try{renderPayments(await api('/api/me/payments'));}catch(e){}
 }
 async function loadBookings(){bookingData=await api('/api/me/bookings');renderConfirmed();renderPending();}
 

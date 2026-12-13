@@ -14,12 +14,23 @@ const PLAN_LINKS = {
   premium: process.env.STRIPE_LINK_PREMIUM || '',
 };
 
-const PLAN_AMOUNT = { standard: 12000, premium: 16000, '60分x月3回': 12000 };
+// 表示用の金額（請求は Stripe 側のリンクが持つ。ここは画面表示と検算のためだけ）
+const PLAN_AMOUNT = { standard: 12000, premium: 16000 };
 
-/** プラン表記（マスタの自由文）からリンク種別を決める */
-function planKeyOf(planText) {
-  const t = String(planText || '');
-  if (/premium|16,?000|80分|月4/.test(t)) return 'premium';
+/**
+ * プラン → リンク種別。
+ * @why: [2026-12-13] 自由文の plan から金額を推測しない。`60分x月4回` を「月4＝プレミアム」と
+ *   勝手に解釈すると 16,000 円を請求してしまう（金額を推測で決めるのは金銭事故に直結する）。
+ *   したがって ①マスタの明示フィールド payPlan ②明示的なプレミアム表記 だけを premium とし、
+ *   迷ったら standard に倒す（安い方に倒す＝過大請求をしない）。誤りは「過少請求」に寄せる。
+ */
+function planKeyOf(student) {
+  if (!student) return 'standard';
+  const explicit = String(student.payPlan || '').toLowerCase();
+  if (explicit === 'premium' || explicit === 'p') return 'premium';
+  if (explicit === 'standard' || explicit === 's') return 'standard';
+  const t = String(student.plan || '');
+  if (/premium|プレミアム|プレミア/i.test(t)) return 'premium';
   return 'standard';
 }
 
@@ -29,7 +40,7 @@ function planKeyOf(planText) {
  */
 function payLinkFor(student) {
   if (!student) return null;
-  const key = planKeyOf(student.plan);
+  const key = planKeyOf(student);
   const base = PLAN_LINKS[key];
   if (!base) return null;
   const u = new URL(base);

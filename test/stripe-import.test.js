@@ -172,9 +172,9 @@ test('支払いリンクは生徒ID入りで組み立てられ、未設定なら
     const stripe = require('../src/stripe');
     const u = new URL(stripe.payLinkFor({ studentId: 'S1', plan: '60分x月3回' }));
     assert.equal(u.searchParams.get('client_reference_id'), 'S1', 'これが無いと入金と生徒が繋がらない');
-    assert.match(stripe.payLinkFor({ studentId: 'S2', plan: '60分x月4回' }), /test_xyz/);
-    assert.equal(stripe.planKeyOf('プレミアム80分'), 'premium');
-    assert.equal(stripe.planKeyOf('60分x月3回'), 'standard');    // 既定は standard（誤って高い請求をしない）
+    assert.match(stripe.payLinkFor({ studentId: 'S2', plan: '60分x月4回', payPlan: 'premium' }), /test_xyz/);
+    assert.equal(stripe.planKeyOf({ plan: 'プレミアム80分' }), 'premium');
+    assert.equal(stripe.planKeyOf({ plan: '60分x月3回' }), 'standard');    // 既定は standard（誤って高い請求をしない）
     delete process.env.STRIPE_LINK_STANDARD;
     delete require.cache[stripePath];
     const stripe2 = require('../src/stripe');
@@ -185,3 +185,57 @@ test('支払いリンクは生徒ID入りで組み立てられ、未設定なら
   }
 });
 // <<< /BLOCK link
+
+// >>> BLOCK review type=module
+// 精査で見つけた穴（同一ファイル内重複・0円・id欠落・プラン推測）を固定する
+test('同一 CSV 内の同じ payment id は1件だけ入る（部分適用で落ちない）', () => {
+  withData(({ imp, read }) => {
+    const text = csv(
+      '"pi_900","12000","jpy","2026-12-01 00:00:00","Paid","hana@example.test","S1"',
+      '"pi_900","12000","jpy","2026-12-01 00:00:00","Paid","hana@example.test","S1"');
+    const r = imp.applyRows(imp.normalize(text));
+    assert.equal(r.created, 1);
+    assert.equal(r.duplicates, 1);
+    assert.equal(read().invoicing.byInvoice['INV-S1-2026-12'].paidAmount, 12000);
+  });
+});
+
+test('0円・負の金額は取り込まない', () => {
+  withData(({ imp }) => {
+    const r = imp.applyRows(imp.normalize(csv(
+      '"pi_910","0","jpy","2026-12-01 00:00:00","Paid","hana@example.test","S1"',
+      '"pi_911","-12000","jpy","2026-12-01 00:00:00","Paid","hana@example.test","S1"')));
+    assert.equal(r.created, 0);
+    assert.equal(r.needsAttention, 2);
+  });
+});
+
+test('id の無い行は取り込まない（providerTxId が stripe:undefined で潰れるのを防ぐ）', () => {
+  withData(({ imp }) => {
+    const json = JSON.stringify([
+      { amount: 12000, currency: 'jpy', created: '2026-12-01T00:00:00Z', status: 'paid', metadata: { student_id: 'S1' } },
+      { amount: 12000, currency: 'jpy', created: '2026-12-01T00:00:00Z', status: 'paid', metadata: { student_id: 'S1' } },
+    ]);
+    const r = imp.applyRows(imp.normalize(json));
+    assert.equal(r.created, 0);
+    assert.equal(r.needsAttention, 2);
+  });
+});
+
+test('プラン推測: 自由文から金額を推測せず、明示（payPlan／プレミアム）だけ premium', () => {
+  const stripePath = require.resolve('../src/stripe');
+  process.env.STRIPE_LINK_STANDARD = 'https://buy.stripe.com/s';
+  process.env.STRIPE_LINK_PREMIUM = 'https://buy.stripe.com/p';
+  delete require.cache[stripePath];
+  try {
+    const stripe = require('../src/stripe');
+    assert.equal(stripe.planKeyOf({ studentId: 'S2', plan: '60分x月4回' }), 'standard', '月4回を勝手に16,000にしない');
+    assert.equal(stripe.planKeyOf({ studentId: 'S3', plan: '60分x月3回', payPlan: 'premium' }), 'premium');
+    assert.equal(stripe.planKeyOf({ studentId: 'S4', plan: 'プレミアム80分' }), 'premium');
+    assert.equal(stripe.planKeyOf(null), 'standard');
+  } finally {
+    delete process.env.STRIPE_LINK_STANDARD; delete process.env.STRIPE_LINK_PREMIUM;
+    delete require.cache[stripePath];
+  }
+});
+// <<< /BLOCK review

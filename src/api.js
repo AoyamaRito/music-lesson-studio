@@ -149,6 +149,28 @@ function getMyInvoices(store, studentId) {
     .sort((a, b) => (a.month < b.month ? -1 : 1));
   return { ok: true, invoices };
 }
+
+/**
+ * 生徒本人の入金履歴。
+ * @why: [2026-12-13] 生徒画面「入金履歴」が参照する `/api/me/payments` が存在せず、
+ *   画面は常に「入金履歴はありません」と出ていた（精査で発見）。請求書IDと日付・金額・手段だけを返す
+ *   （PII はマスタ分離のまま。providerTxId は生徒に見せる必要が無いので出さない）。
+ */
+function getMyPayments(store, studentId) {
+  reqStr({ studentId }, 'studentId', '生徒ID');
+  const { invoicing } = buildView(store);
+  const mine = new Set(Object.values(invoicing.byInvoice).filter((i) => i.studentId === studentId).map((i) => i.invoiceId));
+  const payments = store.allEvents()
+    .filter((e) => e.type === EVENT_TYPES.PAYMENT && mine.has(e.payload.invoiceId))
+    .map((e) => ({
+      invoiceId: e.payload.invoiceId,
+      paidOn: String(e.occurredAt).slice(0, 10),
+      amount: e.payload.amount,
+      method: e.payload.method || 'unknown',
+    }))
+    .sort((a, b) => (a.paidOn < b.paidOn ? 1 : -1));
+  return { ok: true, payments };
+}
 // <<< /BLOCK studentQueries
 
 // >>> BLOCK submitReservation type=function
@@ -791,7 +813,7 @@ module.exports = {
   // 共通
   buildView,
   // 生徒
-  getRemaining, getMyReservations, getMyInvoices, submitReservation, withdrawCandidate, requestChange, cancelReservation,
+  getRemaining, getMyReservations, getMyInvoices, getMyPayments, submitReservation, withdrawCandidate, requestChange, cancelReservation,
   withdrawStudent, requestRefund, completeRefund, logGaveUp, queueNotice, setFruitQuota, setFruitManualUsage, usedOfFruit,
   setStudentNg, clearStudentNg, suggestChangeCandidates,
   // 先生

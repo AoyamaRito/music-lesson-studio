@@ -196,3 +196,30 @@ test('再請求→再請求への入金の集計とトレース（月別に元�
 });
 
 // <<< /BLOCK footer
+// >>> BLOCK mine type=module
+// 精査で発見: 生徒画面の「請求・入金」タブが読む形と API の返す形が食い違っていた。
+test('生徒本人の請求・入金履歴（getMyInvoice/getMyPayments）は表示に必要な形を返す', () => {
+  const api = require('../src/api');
+  const events = [
+    invoice('S1', 'INV1', '2025-06', 10000),
+    invoice('S2', 'INV2', '2025-06', 16000),
+    ev(ET.PAYMENT, { invoiceId: 'INV1', amount: 10000, providerTxId: 'TX1', method: 'card' }),
+  ];
+  const store = {
+    allEvents: () => events,
+    append: () => { throw new Error('読み取り専用'); },
+  };
+  const inv = api.getMyInvoices(store, 'S1');
+  assert.deepEqual(inv.invoices.map((i) => i.invoiceId), ['INV1'], '他人の請求は見えない');
+  const i1 = inv.invoices[0];
+  for (const k of ['invoiceId', 'month', 'amount', 'paidAmount', 'status']) assert.ok(k in i1, `${k} が無いと画面が描けない`);
+
+  const pay = api.getMyPayments(store, 'S1');
+  assert.equal(pay.payments.length, 1);
+  assert.equal(pay.payments[0].amount, 10000);
+  assert.equal(pay.payments[0].method, 'card');
+  assert.match(pay.payments[0].paidOn, /^\d{4}-\d\d-\d\d$/);
+  assert.equal(pay.payments[0].providerTxId, undefined, '決済TxIDは生徒に見せない');
+  assert.equal(api.getMyPayments(store, 'S2').payments.length, 0, '他人の入金は見えない');
+});
+// <<< /BLOCK mine

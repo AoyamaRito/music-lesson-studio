@@ -752,7 +752,8 @@ async function handleStudentApi(req, res, url, p) {
     const student = studentOf(sid);
     const url = stripe.payLinkFor(student);
     if (!url) return sendJson(res, 200, { url: null, reason: 'PAYMENT_LINK_UNSET' });
-    return sendJson(res, 200, { url, plan: stripe.planKeyOf(student && student.plan), amount: stripe.PLAN_AMOUNT[stripe.planKeyOf(student && student.plan)] || null });
+    const key = stripe.planKeyOf(student);
+    return sendJson(res, 200, { url, plan: key, amount: stripe.PLAN_AMOUNT[key] || null });
   }
 
   if (req.method === 'GET' && p === '/api/me') {
@@ -772,6 +773,7 @@ async function handleStudentApi(req, res, url, p) {
   }
   if (req.method === 'GET' && p === '/api/me/remaining') return sendJson(res, 200, api.getRemaining(store, sid));
   if (req.method === 'GET' && p === '/api/me/invoices') return sendJson(res, 200, api.getMyInvoices(store, sid));
+  if (req.method === 'GET' && p === '/api/me/payments') return sendJson(res, 200, api.getMyPayments(store, sid));
   if (req.method === 'GET' && (p === '/api/me/bookings' || p === '/api/bookings')) {
     const mine = api.getMyReservations(store, sid);
     const { state } = snapshot();

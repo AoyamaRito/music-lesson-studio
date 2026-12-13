@@ -78,6 +78,9 @@ function normalize(text) {
     raw = Array.isArray(j) ? j : (j.data || [j]);
     return raw.map((o) => {
       const problems = [];
+      // @why: [2026-12-13] id が無い行を許すと providerTxId が `stripe:undefined` になり、
+      //   2行目以降が「重複」として静かに捨てられる（入金の喪失）。冪等キーの材料が無い行は取り込まない。
+      if (!o.id && !o.payment_intent && !o.charge) problems.push('payment id が無い（冪等にできない）');
       if (o.amount == null) problems.push('amount が無い');
       return {
         row: {
@@ -156,14 +159,24 @@ function monthOfJst(iso) {
  * 正規化行をイベントへ反映する。
  * @returns {{created:number, duplicates:number, skipped:Array, errors:Array}}
  */
+function eventsOf(store) { return store.allEvents(); }
+
 function applyRows(rows, { dryRun = false } = {}) {
   const store = new EventStore(eventsFile());
   const master = (() => { try { return JSON.parse(fs.readFileSync(masterFile(), 'utf8')); } catch { return { students: [] }; } })();
   const students = master.students || [];
-  const result = { created: 0, duplicates: 0, skipped: [], errors: [] };
+  // needsAttention: 「人が見ないと入金が欠ける」種類の未処理（推測で埋めない分）。
+  const result = { created: 0, duplicates: 0, skipped: [], needsAttention: 0, errors: [] };
+  // @why: [2026-12-13] 既存イベントだけでなく、この実行で積んだ分も集合に入れる。
+  //   同一 CSV 内に同じ payment id が2行あると、2行目が append の冪等キー重複で例外になり、
+  //   途中まで書いた状態で落ちる（部分適用）。集合で先に弾いて、件数として報告する。
+  const seen = new Set(eventsOf(store).filter((e) => e.type === EVENT_TYPES.PAYMENT).map((e) => e.payload.providerTxId));
 
   for (const { row, problems } of rows) {
-    if (problems.length) { result.skipped.push({ id: row.id, reason: problems.join(' / ') }); continue; }
+    if (problems.length) { result.skipped.push({ id: row.id, reason: problems.join(' / ') }); result.needsAttention += 1; continue; }
+    // @why: [2026-12-13] この取込は recordPayment を通さず append する（請求の補完が要るため）。
+    //   そのぶん「正の金額」だけはここで担保する。0 円を積むと入金履歴が汚れ、集計が静かにずれる。
+    if (!(Number(row.amount) > 0)) { result.skipped.push({ id: row.id, amount: row.amount, reason: '金額が正でない' }); result.needsAttention += 1; continue; }
     // 返金済み・失敗は自動で状態を変えない（先生がダッシュボードで判断）
     if (/refund|fail|cancel|dispute/.test(row.status)) {
       result.skipped.push({ id: row.id, reason: `status=${row.status}（手動対応）` });
@@ -171,11 +184,11 @@ function applyRows(rows, { dryRun = false } = {}) {
     }
 
     const { student, via } = resolveStudent(row, students);
-    if (!student) { result.skipped.push({ id: row.id, amount: row.amount, reason: '生徒を特定できない（reference も email も不一致）' }); continue; }
+    if (!student) { result.skipped.push({ id: row.id, amount: row.amount, reason: '生徒を特定できない（reference も email も不一致）' }); result.needsAttention += 1; continue; }
 
     const providerTxId = `stripe:${row.id}`;
-    const events = store.allEvents();
-    if (events.some((e) => e.type === EVENT_TYPES.PAYMENT && e.payload.providerTxId === providerTxId)) {
+    const events = eventsOf(store);
+    if (seen.has(providerTxId)) {
       result.duplicates += 1;
       continue;
     }
@@ -206,6 +219,7 @@ function applyRows(rows, { dryRun = false } = {}) {
         idempotencyKey: `pay:${providerTxId}`,
       });
     }
+    seen.add(providerTxId);
     result.created += 1;
   }
   return result;
@@ -230,12 +244,16 @@ function main() {
   const r = applyRows(rows, { dryRun });
   console.log(JSON.stringify({
     file, dryRun, rows: rows.length,
-    created: r.created, duplicates: r.duplicates,
+    created: r.created, duplicates: r.duplicates, needsAttention: r.needsAttention,
     skipped: r.skipped, errors: r.errors,
   }, null, 2));
   if (r.skipped.length) {
     console.log(`\n⚠ ${r.skipped.length} 件は取り込んでいません（推測で割り当てない方針）。上の skipped を確認してください。`);
+    console.log(`   うち ${r.needsAttention} 件は「人が見ないと入金が欠ける」種類（突合不能・金額不正・形式不正）。`);
   }
+  // @why: [2026-12-13] 取りこぼしを「成功」として返さない。cron/自動実行で黙って通ると未入金が残る。
+  //   逆に Refunded や「既に入金済み」は正常な観察（exit 0）にする。毎月 2 で落ちると警報が死ぬため。
+  if (r.needsAttention > 0) process.exit(2);
 }
 
 if (require.main === module) main();
