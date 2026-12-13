@@ -279,9 +279,15 @@
       </div>
       <p class="muted" style="margin-top:6px;">例: 「火曜 14:00〜19:00 を開く」→ 該当の全セルが 🟢 になります。セルを個別にクリックしても切り替えられます。</p>
       <div id="bulk-result" class="muted" style="margin-top:4px;"></div>
-    </div>
+      <hr style="border:none;border-top:1px solid var(--line);margin:10px 0;">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+        <span style="font-weight:700;">フルーツの定員（月ごと）</span>
+        <span class="muted" style="font-size:12px;">例: 🍉 の枠が4つあっても定員2なら、2つ消化した残りは先生の時間として残ります</span>
+      </div>
+      <div id="quota-row" style="display:flex;gap:10px;flex-wrap:wrap;margin-top:6px;"></div>
     <h2>固定枠MAP（第1〜第4は固定枠・第5は振替用）</h2>
-    <p class="muted">セルをクリックで切替: 🟢 無条件OK → 🍉 → 🍊 → 🍇 → 🍐（できれば避けたい）→ 🔒 未開放 → 🔴 絶対無理。予約済みの枠は保護されます。</p>
+    <p class="muted">ペンを選んでセルをクリック（またはドラッグ）で塗りつぶします。予約済みの枠は保護されます。</p>
+    <div id="pen-palette" style="display:flex;gap:6px;flex-wrap:wrap;margin:8px 0;" role="toolbar" aria-label="ペン選択"></div>
     <p class="muted">フルーツは優先度ではなく「グループと定員」です: 同じフルーツが同じグループ。「空き希望 🍇x2」は「🍇グループの枠にあと2人入れられる」の意味（仕様 §2）。フルーツ枠も通常どおり予約を受けます。他の生徒名は生徒画面に映りません。</p>
     <div class="btn-row" style="margin:10px 0;">
       <button class="btn quiet" id="slotmap-prev">← 前の月</button>
@@ -567,6 +573,7 @@ function reservedOf(slotKey) {
 
 function renderSlotMap() {
   const t = $('#slotmap-table'); if (!t) return;
+  renderPenPalette();
   $('#slotmap-month').textContent = `${slotmapMonth.replace('-', '/')}（${WD_NAMES[slotmapWeekday]}曜）`;
   let html = '<thead><tr><th>時刻</th>' + [1,2,3,4,5].map((n) =>
     { const d = nthDate(slotmapMonth, slotmapWeekday, n);
@@ -587,6 +594,28 @@ function renderSlotMap() {
     html += '</tr>';
   }
   t.innerHTML = html + '</tbody>';
+  // フルーツ定員の表示と設定（消化/定員 = 「4/5」形式）
+  const qr = $('#quota-row'); if (qr) {
+    qr.innerHTML = FRUIT_CYCLE.slice(1, 5).map((f) => {
+      const usage = (S && S.booking && S.booking.fruitUsage) || {};
+      const quota = (S && S.booking && S.booking.fruitQuota) || {};
+      const key = Object.entries(quota).find(([k]) => k.endsWith('|' + f) && k.startsWith(slotmapMonth));
+      const lim = key ? key[1] : '';
+      const used = Object.entries(usage).find(([k]) => k.endsWith('|' + f) && k.startsWith(slotmapMonth));
+      const u = used ? used[1] : 0;
+      return `<label class="f" style="display:flex;align-items:center;gap:4px;">${FRUIT_MARK[f]} <span style="font-size:13px;">${u}${lim !== '' ? ' / ' + lim : ''}</span><input type="number" min="0" value="${lim}" data-fruit="${f}" style="width:52px;" placeholder="無制限"></label>`;
+    }).join('') + '<button class="btn quiet" id="quota-save">定員を保存</button>';
+    $('#quota-save').addEventListener('click', async () => {
+      let n = 0;
+      for (const inp of $$('#quota-row input[data-fruit]')) {
+        const f = inp.dataset.fruit;
+        const v = inp.value.trim();
+        try { await api('/api/teacher/fruit-quota', { month: slotmapMonth, fruit: f, limit: v === '' ? null : Number(v) }); n++; } catch (e) { toast('定員保存失敗: ' + e.message); }
+      }
+      $('#bulk-result').textContent = `${n}件の定員を保存しました`;
+      refresh();
+    });
+  }
   // 月間カレンダー（週グリッドで月全体を見える化。@why: リストだけだと「カレンダーが出ていない」
   //   ように見え、初手で月の見通しを掴めなかった（[2026-12-13] ユーザー指摘））
   const cal = $('#slotmap-month-cal'); if (cal) {
@@ -622,19 +651,51 @@ function renderSlotMap() {
   }
 }
 
-$('#slotmap-table').addEventListener('click', async (e) => {
+// ---- ペン方式（ぬりえ）----
+// @why: [2026-12-13] ユーザー指示「ぬりえみたいなほうがいい。スイカのペン使って日をぬりつぶす的」。
+//   サイクル切替より「ペンを選んで塗る」方が直感的で、一気に塗る操作にも自然につながる。
+let activePen = 'open';
+function renderPenPalette() {
+  const pal = $('#pen-palette'); if (!pal) return;
+  pal.innerHTML = FRUIT_CYCLE.map((f) =>
+    `<button type="button" data-pen="${f}" aria-pressed="${f === activePen}" title="${PEN_LABEL[f]}" style="font-size:20px;padding:4px 8px;border:2px solid ${f === activePen ? 'var(--accent)' : 'transparent'};border-radius:8px;background:var(--card);cursor:pointer;">${FRUIT_MARK[f]}</button>`).join('');
+}
+const PEN_LABEL = { open:'無条件OK', melon:'スイカ（避けたい・グループ1）', orange:'オレンジ（グループ2）', grape:'ブドウ（グループ3）', pear:'ナシ（グループ4）', closed:'未開放', ng:'絶対無理' };
+$('#pen-palette').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-pen]');
+  if (!b) return;
+  activePen = b.dataset.pen;
+  renderPenPalette();
+});
+async function paintSlot(slotKey) {
+  if (reservedOf(slotKey)) return; // 予約済み枠は保護
+  const status = activePen;
+  if (slotStatusOf(slotKey) === status) return; // 同じ色なら何もしない（意図しない上書き防止）
+  try {
+    await api('/api/teacher/slot-availability', { slotKey, status });
+    S.slotAvailability = S.slotAvailability || {}; S.slotAvailability[slotKey] = status;
+    const cell = $(`td[data-slot="${slotKey}"]`);
+    if (cell) { cell.textContent = FRUIT_MARK[status]; cell.setAttribute('aria-label', `${slotKey} ${status}`); }
+  } catch (err) { toast('変更失敗: ' + err.message); }
+}
+// クリックで塗る
+$('#slotmap-table').addEventListener('click', (e) => {
+  const cell = e.target.closest('td[data-slot]');
+  if (cell) paintSlot(cell.dataset.slot);
+});
+// ドラッグで連続して塗る（押しながらなぞる。マウス押下開始時のみ発火）
+$('#slotmap-table').addEventListener('mousedown', (e) => {
   const cell = e.target.closest('td[data-slot]');
   if (!cell) return;
-  const slotKey = cell.dataset.slot;
-  if (reservedOf(slotKey)) return; // 予約済み枠は保護
-  const cur = slotStatusOf(slotKey);
-  const next = FRUIT_CYCLE[(FRUIT_CYCLE.indexOf(cur) + 1) % FRUIT_CYCLE.length];
-  try {
-    await api('/api/teacher/slot-availability', { slotKey, status: next });
-    S.slotAvailability = S.slotAvailability || {}; S.slotAvailability[slotKey] = next;
-    cell.textContent = FRUIT_MARK[next];
-  } catch (err) { toast('変更失敗: ' + err.message); }
+  paintSlot(cell.dataset.slot);
+  const move = (ev) => { const c = document.elementFromPoint(ev.clientX, ev.clientY); const t = c && c.closest && c.closest('td[data-slot]'); if (t) paintSlot(t.dataset.slot); };
+  const up = () => { document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', up); };
+  document.addEventListener('mousemove', move); document.addEventListener('mouseup', up);
 });
+// タッチでもなぞれる（スクロール衝突を避けるため塗れるセル上では touch-action: none）
+const style = document.createElement('style');
+style.textContent = 'td[data-slot]{touch-action:none;}';
+document.head.appendChild(style);
 
 // 自動更新の render 後に固定枠MAPも再描画する（function宣言は再代入可）
 const _renderSlotBase = render;

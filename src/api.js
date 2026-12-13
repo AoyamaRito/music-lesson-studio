@@ -274,6 +274,19 @@ function confirmReservation(store, p, { at, actor } = {}) {
   const { booking } = buildView(store);
   if (booking.reservations[p.reservationId]) throw new ApiError('DUPLICATE', 'reservationId 既使用（冪等拒否）');
   if (p.slotKey && booking.slots[p.slotKey]) throw new ApiError('SLOT_CONFLICT', `枠競合: ${p.slotKey}`);
+  // フルーツ枠の定員検査（@why: プライベート確保枠。「今月スイカは2つまで」を超える確定は拒否。
+  //   上限に達した枠は開いたまま残る = 先生の時間として確保される）
+  if (p.slotKey) {
+    const av = booking.slotAvailability[p.slotKey];
+    if (['melon','orange','grape','pear'].includes(av)) {
+      const month = p.datetime.slice(0, 7);
+      const limit = booking.fruitQuota[`${month}|${av}`];
+      const used = booking.fruitUsage[`${month}|${av}`] || 0;
+      if (limit != null && used >= limit) {
+        throw new ApiError('FRUIT_QUOTA_EXCEEDED', `${av} 枠の定員（今月 ${limit} 件まで）に達しています。この枠は予備として保持されます`);
+      }
+    }
+  }
   // @why: slotKey が未指定だと競合検知が一切効かず、同一日時の二重確定が成立する
   //   （レッドチーム指摘）。確定済み予約の日時との重複も拒否する。
   const normMs = Date.parse(p.datetime);
@@ -453,6 +466,20 @@ function logGaveUp(store, p, { at, actor } = {}) {
   reqStr(p, 'studentId', '生徒ID');
   return commit(store, draft('GAVE_UP', { studentId: p.studentId, wantedDate: p.wantedDate || null, reason: p.reason || 'no_slots' },
     { at, actor: actor || p.studentId, reason: '予約断念（満席等）', key: p.idempotencyKey }));
+}
+
+/** フルーツ（プライベート確保枠）の月の定員を設定（例: 今月スイカ枠は2つまで受ける）。
+ *  @why: [2026-12-13] フルーツは優先度ではなく「グループ+定員」。同じフルーツの枠が4つあって
+ *    定員2なら、2枠だけ消化して残りは先生のプライベート時間として残る（どこか開けておける）。
+ */
+function setFruitQuota(store, p, { at, actor } = {}) {
+  if (!/^\d{4}-\d{2}$/.test(p.month || '')) throw new ApiError('INVALID_INPUT', "month は 'YYYY-MM' 形式であること");
+  if (!['melon','orange','grape','pear'].includes(p.fruit)) throw new ApiError('INVALID_INPUT', "fruit は 'melon'|'orange'|'grape'|'pear'");
+  // @why: limit=null は「定員なし（無制限）」= 定員解除。null は投影でそのまま保存し、
+  //   検査側は limit != null で無制限扱いになる。
+  if (p.limit !== null && (!Number.isInteger(p.limit) || p.limit < 0)) throw new ApiError('INVALID_INPUT', 'limit は 0 以上の整数または null（無制限）');
+  return commit(store, draft(EVENT_TYPES.FRUIT_QUOTA_SET, { month: p.month, fruit: p.fruit, limit: p.limit },
+    { at, actor: actor || 'teacher', reason: `フルーツ定員: ${p.fruit} ${p.month} は ${p.limit} まで`, key: `fruitquota:${p.month}:${p.fruit}` }));
 }
 
 /** 督促・連絡を1回ずつ記録（実証で「通知が溜まる一方で履歴が残らない」問題の対策） */
@@ -643,7 +670,7 @@ module.exports = {
   buildView,
   // 生徒
   getRemaining, getMyReservations, getMyInvoices, submitReservation, withdrawCandidate, requestChange, cancelReservation,
-  withdrawStudent, requestRefund, completeRefund, logGaveUp, queueNotice,
+  withdrawStudent, requestRefund, completeRefund, logGaveUp, queueNotice, setFruitQuota,
   setStudentNg, clearStudentNg, suggestChangeCandidates,
   // 先生
   approveSubmission, confirmReservation, confirmChange, dailyExecuteAll, recordPayment, issueReceipt,

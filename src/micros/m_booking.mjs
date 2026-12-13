@@ -23,6 +23,7 @@ export const chipBooking = defineChip("m_booking", {
     const reservations = projectReservations(list_events);
     const availability = projectAvailability(list_events);
     const obj_state = { ...reservations, ...availability };
+    delete obj_state.__avail; // 内部キャッシュ（枠状態の先行参照）は出力から除く
     // 同一キーは存在しない設計だが、ticketList だけ予約側にあり availability 側で失われないよう明示
     obj_state.ticketList = reservations.ticketList;
     return { obj_state };

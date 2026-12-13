@@ -102,7 +102,9 @@ function projectBooking(events) {
     generatedSlots: {},  // slotKey -> 1（固定枠生成の冪等集合）
     touchedSlots: {},    // 取消・振替等で手が付いた枠（再生成の復活防止）
     closures: {},        // closureId -> { date, affected:[reservationId], handled:[reservationId] }
-    slotAvailability: {}, // slotKey('YYYY-MM-DDTHH:MM') -> 'open'(受入可) | 'closed'(未開放・空き) | 'ng'(講師NG)
+    slotAvailability: {}, // slotKey('YYYY-MM-DDTHH:MM') -> 'open'(受入可) | 'closed'(未開放・空き) | 'ng'(講師OK) | フルーツ(グループ)
+    fruitQuota: {},      // 'YYYY-MM|fruit' -> limit（その月にフルーツ枠を消化してよい上限。@why: 予備枠を残すため）
+    fruitUsage: {},      // 'YYYY-MM|fruit' -> 確定済み数（フルーツ枠を消化した数。上限と突き合わせる）
     studentNg: {},       // `${studentId}|${datetime}` -> 1（生徒のNG。振替候補から外す）
     carryovers: [],      // EXPIRY_CARRYOVER_ISSUED の記録
     lost: [],            // EXPIRY_LOST の記録
@@ -195,7 +197,15 @@ function projectBooking(events) {
           };
           break;
         }
-        if (p.slotKey) state.slots[p.slotKey] = p.reservationId;
+        if (p.slotKey) {
+          state.slots[p.slotKey] = p.reservationId;
+          // フルーツ枠を消化したらグループの使用数を増やす（定員検査は api 層。ここは記録のみ）
+          const av = state.slotAvailability[p.slotKey];
+          if (['melon','orange','grape','pear'].includes(av)) {
+            const key = `${lessonDate.slice(0,7)}|${av}`;
+            state.fruitUsage[key] = (state.fruitUsage[key] || 0) + 1;
+          }
+        }
         t.state = 'reserved'; t.reservationId = p.reservationId;
         state.reservations[p.reservationId] = {
           reservationId: p.reservationId, studentId: p.studentId, minutes: p.minutes,
@@ -340,6 +350,14 @@ function projectBooking(events) {
       case EVENT_TYPES.SLOT_AVAILABILITY_SET: {
         // フルーツ4種（melon/orange/grape/pear＝できれば避けたい）も枠状態として投影する（フルーツ仕様・紫は廃止）
         if (['open', 'closed', 'ng', 'melon', 'orange', 'grape', 'pear'].includes(p.status)) state.slotAvailability[p.slotKey] = p.status;
+        break;
+      }
+
+      // --- フルーツ定員（例: 今月スイカ枠は2つまで消化。残りは予備として保持） ---
+      case EVENT_TYPES.FRUIT_QUOTA_SET: {
+        // @why: 同じフルーツの枠が複数あっても「今月は N 枠まで」にできる。
+        //   上限を超えた分の枠は開いたまま残る（どこか開けておきたいときに使える）。
+        state.fruitQuota[`${p.month}|${p.fruit}`] = p.limit;
         break;
       }
       case EVENT_TYPES.STUDENT_NG_SET: {

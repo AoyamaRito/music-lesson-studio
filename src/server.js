@@ -407,6 +407,7 @@ async function handle(req, res) {
         '/api/teacher/notice': (b) => { const { store: st2 } = snapshot(); return api.queueNotice(st2, b, { at: new Date().toISOString() }); },
         '/api/teacher/gave-up': (b) => { const { store: st2 } = snapshot(); return api.logGaveUp(st2, b, { at: new Date().toISOString() }); },
         '/api/teacher/slot-availability': (b) => { const { store: st2 } = snapshot(); return api.setSlotAvailability(st2, { slotKey: b.slotKey, status: b.status }, { at: new Date().toISOString() }); },
+        '/api/teacher/fruit-quota': (b) => { const { store: st2 } = snapshot(); return api.setFruitQuota(st2, { month: b.month, fruit: b.fruit, limit: b.limit }, { at: new Date().toISOString() }); },
       };
       const fn = map[p];
       if (fn) {

@@ -50,6 +50,7 @@ export function projectReservations(events) {
   const state = {
     submissions: {}, reservations: {}, slots: {}, closures: {},
     generatedSlots: {}, touchedSlots: {}, conflicts: [], notifications: [], seq: 0,
+    fruitQuota: {}, fruitUsage: {},
   };
   const tickets = new Map();
   const ensureTicket = (grantId, p) => {
@@ -74,6 +75,9 @@ export function projectReservations(events) {
   };
 
   for (const ev of events) {
+    const p0 = ev.payload || {};
+    if (ev.type === 'SLOT_AVAILABILITY_SET') { state.__avail = state.__avail || {}; if (['open','closed','ng','melon','orange','grape','pear'].includes(p0.status)) state.__avail[p0.slotKey] = p0.status; }
+
     const p = ev.payload || {};
     switch (ev.type) {
       case 'GRANT': ensureTicket(p.grantId, p); break;
@@ -131,13 +135,29 @@ export function projectReservations(events) {
           };
           break;
         }
-        if (p.slotKey) state.slots[p.slotKey] = p.reservationId;
+        if (p.slotKey) {
+          state.slots[p.slotKey] = p.reservationId;
+          // フルーツ枠を消化したら使用数を増やす（等価性: projections/booking.js と同じ）。
+          // 枠状態はこのチップ内のキャッシュ（__avail）から引く。SLOT_AVAILABILITY_SET が
+          // 予約より前に来る運用は正系投影と同じなので等価。
+          const av = state.__avail ? state.__avail[p.slotKey] : undefined;
+          if (['melon','orange','grape','pear'].includes(av)) {
+            const key = `${lessonDate.slice(0,7)}|${av}`;
+            state.fruitUsage[key] = (state.fruitUsage[key] || 0) + 1;
+          }
+        }
         t.state = 'reserved'; t.reservationId = p.reservationId;
         state.reservations[p.reservationId] = {
           reservationId: p.reservationId, studentId: p.studentId, minutes: p.minutes,
           datetime: p.datetime, slotKey: p.slotKey || null, status: 'CONFIRMED',
           ticketGrantId: t.grantId, changeId: p.changeId || null, agreedBy: p.agreedBy || null,
         };
+        break;
+      }
+      case 'FRUIT_QUOTA_SET': {
+        // @why: フルーツ（プライベート確保枠）の月の定員。同じフルーツの枠が複数あっても
+        //   「今月 N 枠まで」にでき、上限を超えた分は開いたまま残る（先生の時間として確保）。
+        state.fruitQuota[`${p.month}|${p.fruit}`] = p.limit;
         break;
       }
       case 'RESERVATION_CHANGE_REQUESTED': {
