@@ -642,6 +642,29 @@ async function handle(req, res) {
     if (req.method === 'GET' && (p === '/login' || p === '/teacher-login')) {
       return teacherAuthed ? res.writeHead(302, { Location: '/teacher' }).end() : serveLogin();
     }
+    // @why: [2026-12-13] 「どの URL に繋がっているか／どの設定で動いているか」が分からず
+    //   ログインできない原因の切り分けに毎回時間を使った（重複サービスが2本あった）。
+    //   秘密は一切返さず、設定の有無（boolean）とホストだけ返す。認証不要（公開情報のみ）。
+    if (req.method === 'GET' && p === '/api/health') {
+      const master = loadMaster();
+      return sendJson(res, 200, {
+        ok: true,
+        host: String(req.headers['x-forwarded-host'] || req.headers.host || ''),
+        today: jstDate(new Date().toISOString()),
+        dataDir: path.basename(path.resolve(dataDir())),
+        persistent: Boolean(process.env.RAILWAY_VOLUME_MOUNT_PATH),
+        setup: {
+          teacherPassword: Boolean(process.env.TEACHER_PASSWORD),
+          demoMode: isDemo(),
+          strict: isStrict(),
+        },
+        counts: {
+          students: (master.students || []).length,
+          events: (() => { try { return fs.readFileSync(eventsFile(), 'utf8').split('\n').filter(Boolean).length; } catch { return 0; } })(),
+        },
+        version: '2026-12-13',
+      });
+    }
     if (req.method === 'GET' && p === '/') return serve('lp.html'); // 暫定LP
     if (req.method === 'GET' && p === '/teacher') {
       return teacherAuthed ? serve('teacher.html') : serveLogin(); // 未ログインはログイン画面

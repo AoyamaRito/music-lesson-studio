@@ -426,3 +426,21 @@ test('data ディレクトリは 700、マスタとイベントは 600（PII を
   });
 });
 // <<< /BLOCK audit2
+
+// >>> BLOCK health type=module
+test('/api/health は認証不要で設定の有無だけを返す（秘密を含まない）', async () => {
+  await withStrictServer(async (base) => {
+    const r = await fetch(`${base}/api/health`);
+    assert.equal(r.status, 200);
+    const d = await r.json();
+    assert.equal(d.setup.teacherPassword, true);
+    assert.equal(d.setup.strict, true);
+    assert.equal(d.setup.demoMode, false);
+    assert.ok(d.host.length > 0);
+    assert.ok(typeof d.counts.students === 'number');
+    const text = JSON.stringify(d);
+    assert.doesNotMatch(text, /pw-for-test-1234/, 'パスワードを返さない');
+    assert.doesNotMatch(text, /secret/i, '鍵を返さない');
+  });
+});
+// <<< /BLOCK health
