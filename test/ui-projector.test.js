@@ -126,3 +126,13 @@ test('フルーツ定員パネルは分母（枠数）が自動・分子（許�
   // 枠数より多い許可は警告する
   assert.ok(html.includes('枠数より多い許可'), '過剰許可の警告表示があること');
 });
+
+test('定員の数字入力は幅が広く、右のスピナーに数字が隠れない', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'teacher.html'), 'utf8');
+  assert.ok(/label\.quota-item input\.quota-num\{[^}]*width:92px/.test(html), '入力幅は92px');
+  assert.ok(/label\.quota-item input\.quota-num\{[^}]*padding-right:24px/.test(html), 'スピナー用の右余白がある');
+  assert.ok(/label\.quota-item input\.quota-num:focus\{[^}]*scroll-margin-top/.test(html), 'フォーカス時に固定ナビへ隠れない');
+  assert.ok(html.includes('class="quota-num"'), '入力欄に quota-num クラスが付いている');
+});
