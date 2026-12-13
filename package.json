@@ -6,7 +6,8 @@
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",
-    "test": "node --test"
+    "test": "node --test",
+    "stripe:import": "node tools/stripe-import.js"
   },
   "engines": {
     "node": ">=20"

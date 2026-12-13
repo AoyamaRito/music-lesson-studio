@@ -744,6 +744,17 @@ async function handleStudentApi(req, res, url, p) {
   const { store } = snapshot();
   const at = new Date().toISOString();
 
+  // @why: [2026-12-13] 決済は Stripe の固定 Payment Link（サブスク）に寄せる。カード情報は一切扱わない。
+  //   リンクはサーバで組み立てる（client_reference_id に生徒IDを必ず入れる＝これが無いと入金と生徒が繋がらない）。
+  //   UI に URL を直書きしない（リンク差し替えで画面を触らせない）。
+  if (req.method === 'GET' && p === '/api/me/pay-link') {
+    const stripe = require('./stripe');
+    const student = studentOf(sid);
+    const url = stripe.payLinkFor(student);
+    if (!url) return sendJson(res, 200, { url: null, reason: 'PAYMENT_LINK_UNSET' });
+    return sendJson(res, 200, { url, plan: stripe.planKeyOf(student && student.plan), amount: stripe.PLAN_AMOUNT[stripe.planKeyOf(student && student.plan)] || null });
+  }
+
   if (req.method === 'GET' && p === '/api/me') {
     const master = loadMaster();
     const s = master.students.find((x) => x.studentId === sid);
