@@ -298,8 +298,17 @@
     <div class="table-card">
       <table id="slotmap-table"></table>
     </div>
-    <h2>月間カレンダー（確定授業）</h2>
-    <div class="table-card"><div id="slotmap-month-cal"></div></div>
+    <h2>週カレンダー（月曜はじまり・縦は時間軸）</h2>
+    <p class="muted">ペンで塗れます（予約済みの枠は保護）。上から下へ時間が進みます。</p>
+    <div class="btn-row" style="margin:10px 0;">
+      <button class="btn quiet" id="week-prev">← 前の週</button>
+      <span id="week-label" style="font-weight:700;align-self:center;"></span>
+      <button class="btn quiet" id="week-next">次の週 →</button>
+      <button class="btn quiet" id="week-today">今週</button>
+    </div>
+    <div class="table-card" style="overflow-x:auto;">
+      <table id="week-cal" style="width:100%;border-collapse:collapse;font-size:12px;"></table>
+    </div>
   </section>
 </main>
 <div id="toast" role="status"></div>
@@ -616,63 +625,59 @@ function renderSlotMap() {
       refresh();
     });
   }
-  // 月間カレンダー（週グリッドで月全体を見える化。@why: リストだけだと「カレンダーが出ていない」
-  //   ように見え、初手で月の見通しを掴めなかった（[2026-12-13] ユーザー指摘））
-  const cal = $('#slotmap-month-cal'); if (cal) {
-    const [y, mo] = slotmapMonth.split('-').map(Number);
-    const first = new Date(Date.UTC(y, mo - 1, 1));
-    const dim = new Date(Date.UTC(y, mo, 0)).getUTCDate();
-    const lead = first.getUTCDay(); // 1日の曜日（日曜=0）
-    const byDay = {};
-    for (const r of (S.reservations || [])) {
-      if (r.status !== 'CONFIRMED' || String(r.datetime).slice(0, 7) !== slotmapMonth) continue;
-      const d = String(r.datetime).slice(8, 10);
-      (byDay[d] ||= []).push(r);
-    }
-    // 枠状態（ぬりえの結果）を日別に集約（@why: カレンダーで塗り具合を見えるようにする）
-    const availByDay = {};
-    for (const [slotKey, st] of Object.entries(S.slotAvailability || {})) {
-      if (!slotKey.startsWith(slotmapMonth)) continue;
-      const d = slotKey.slice(8, 10);
-      (availByDay[d] ||= []).push({ time: slotKey.slice(11, 16), st });
-    }
-    // 定員の消化状況（used/limit）も月単位で見えるように
-    const quotaSummary = ['melon','orange','grape','pear'].map((f) => {
-      const k = Object.keys((S.booking && S.booking.fruitQuota) || {}).find((x) => x.startsWith(slotmapMonth + '|') && x.endsWith('|' + f));
-      if (!k) return null;
-      const u = (S.booking && S.booking.fruitUsage && S.booking.fruitUsage[k]) || 0;
-      return `${FRUIT_MARK[f]}${u}/${S.booking.fruitQuota[k]}`;
-    }).filter(Boolean).join('　');
-    const todayKey = new Date().toLocaleString('sv', { timeZone: 'Asia/Tokyo' }).slice(0, 10);
-    let html = '<table style="width:100%;border-collapse:collapse;font-size:12px;"><thead><tr>'
-      + ['日','月','火','水','木','金','土'].map((w, i) => `<th style="padding:4px;color:${i===0?'var(--danger)':i===6?'#4a6fa5':'var(--ink-3)'};font-weight:600;">${w}</th>`).join('')
-      + '</tr></thead><tbody><tr>';
-    for (let i = 0; i < lead; i++) html += '<td style="border:1px solid var(--line);"></td>';
-    for (let day = 1; day <= dim; day++) {
-      const dd = String(day).padStart(2, '0');
-      const ls = byDay[dd] || [];
-      const isToday = `${slotmapMonth}-${dd}` === todayKey;
-      const cells = ls.length
-        ? ls.map((r) => `<div style="font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${String(r.datetime).slice(11,16)} ${esc(r.studentName || r.studentId)}</div>`).join('')
-        : '<div style="color:var(--ink-3);font-size:11px;">—</div>';
-      // ぬりえの結果（未設定の枠は実質 🟢 オープンなので、見え方を実態に合わせる）。
-      // @why: [2026-12-13] ユーザー指摘「最初は全部グリーンなわけで」— 何も塗っていない月も
-      //   カレンダー上で「開いている」ことが分かるように、未設定枠も 🟢 として表示する。
-      const av = SLOT_TIMES.map((t) => {
-        const found = (availByDay[dd] || []).find((x) => x.time === t);
-        return { time: t, st: found ? found.st : 'open' };
-      }).map((x) => `<span style="font-size:11px;" title="${x.time} ${x.st}">${FRUIT_MARK[x.st]}</span>`).join('');
-      const avLine = av ? `<div style="margin-top:2px;">${av}</div>` : '';
-      html += `<td style="border:1px solid var(--line);padding:4px;vertical-align:top;${isToday ? 'background:var(--accent-soft);font-weight:700;' : ''}"><div style="font-weight:${isToday ? '700' : '500'};">${day}${isToday ? '<span style="font-size:10px;"> 今日</span>' : ''}</div>${cells}${avLine}</td>`;
-      if ((lead + day) % 7 === 0 && day < dim) html += '</tr><tr>';
-    }
-    const tail = (lead + dim) % 7;
-    if (tail) for (let i = tail; i < 7; i++) html += '<td style="border:1px solid var(--line);"></td>';
-    cal.innerHTML = (quotaSummary ? `<div style="padding:4px 0;font-size:13px;">${quotaSummary}</div>` : '')
-      + html + '</tr></tbody></table>'
-      + (Object.keys(byDay).length ? '' : '<div class="muted" style="padding:6px 0;">この月の確定授業はまだありません</div>');
-  }
+  // 週カレンダー（月曜はじまり・縦は時間軸・塗れる）を描画
+  renderWeekCal();
 }
+
+// ---- 週カレンダー（月曜はじまり・縦は時間軸・塗れる） ----
+// @why: [2026-12-13] ユーザー指示「月曜スタート・日曜おわりの週カレンダーにし、たては時間軸にして
+//   いろぬるようにできるようにしてほしい」。月グリッドは日付の俯瞰には良いが、実際に枠を塗るには
+//   曜日×時間のマス目が使いやすいので、週表示を主役にする。
+const WD_MON = ['月','火','水','木','金','土','日'];
+function jstDateStr(ms) { return new Date(ms + 9 * 3600e3).toISOString().slice(0, 10); }
+function mondayOf(ms) {
+  const jst = new Date(ms + 9 * 3600e3);
+  const dow = jst.getUTCDay();           // 0=日..6=土
+  const back = (dow + 6) % 7;            // 月曜まで戻る日数
+  return Date.parse(jstDateStr(ms) + 'T00:00:00+09:00') - back * 864e5;
+}
+let weekStartMs = mondayOf(Date.now());
+function renderWeekCal() {
+  const t = $('#week-cal'); if (!t) return;
+  const todayMs = Date.parse(jstDateStr(Date.now()) + 'T00:00:00+09:00');
+  const days = Array.from({ length: 7 }, (_, i) => weekStartMs + i * 864e5);
+  const lab = $('#week-label');
+  if (lab) {
+    const a = jstDateStr(weekStartMs).replace(/-/g, '/').slice(5), b = jstDateStr(days[6]).replace(/-/g, '/').slice(5);
+    lab.textContent = `${jstDateStr(weekStartMs).slice(0,4)}年 ${a} 〜 ${b}`;
+  }
+  let html = '<thead><tr><th style="padding:6px;border:1px solid var(--line);background:var(--accent-soft);">時間</th>';
+  days.forEach((ms, i) => {
+    const d = jstDateStr(ms);
+    const isToday = ms === todayMs;
+    const color = i === 5 ? '#4a6fa5' : i === 6 ? 'var(--danger)' : 'var(--ink)';
+    html += `<th style="padding:6px;border:1px solid var(--line);${isToday ? 'background:var(--accent-soft);' : ''}color:${color};font-weight:600;">${WD_MON[i]}<br><span style="font-weight:400;font-size:11px;">${d.slice(5).replace('-','/')}</span></th>`;
+  });
+  html += '</tr></thead><tbody>';
+  for (const time of SLOT_TIMES) {
+    html += `<tr><th style="padding:4px;border:1px solid var(--line);text-align:right;font-weight:500;background:var(--accent-soft);white-space:nowrap;">${time}</th>`;
+    for (const ms of days) {
+      const slotKey = `${jstDateStr(ms)}T${time}`;
+      const res = reservedOf(slotKey);
+      if (res) {
+        html += `<td data-slot="${slotKey}" style="border:1px solid var(--line);padding:4px;background:var(--accent-soft);font-weight:600;font-size:11px;text-align:center;">${esc(res.studentName || res.studentId)}</td>`;
+      } else {
+        const st = slotStatusOf(slotKey);
+        html += `<td data-slot="${slotKey}" title="${slotKey} ${st}" style="border:1px solid var(--line);padding:4px;text-align:center;cursor:pointer;font-size:16px;touch-action:none;">${FRUIT_MARK[st]}</td>`;
+      }
+    }
+    html += '</tr>';
+  }
+  t.innerHTML = html + '</tbody>';
+}
+$('#week-prev').addEventListener('click', () => { weekStartMs -= 7 * 864e5; renderWeekCal(); });
+$('#week-next').addEventListener('click', () => { weekStartMs += 7 * 864e5; renderWeekCal(); });
+$('#week-today').addEventListener('click', () => { weekStartMs = mondayOf(Date.now()); renderWeekCal(); });
 
 // ---- ペン方式（ぬりえ）----
 // @why: [2026-12-13] ユーザー指示「ぬりえみたいなほうがいい。スイカのペン使って日をぬりつぶす的」。
@@ -697,24 +702,28 @@ async function paintSlot(slotKey) {
   try {
     await api('/api/teacher/slot-availability', { slotKey, status });
     S.slotAvailability = S.slotAvailability || {}; S.slotAvailability[slotKey] = status;
-    const cell = $(`td[data-slot="${slotKey}"]`);
-    if (cell) { cell.textContent = FRUIT_MARK[status]; cell.setAttribute('aria-label', `${slotKey} ${status}`); }
+    for (const cell of $$(`td[data-slot="${slotKey}"]`)) {
+      cell.textContent = FRUIT_MARK[status];
+      cell.setAttribute('aria-label', `${slotKey} ${status}`);
+    }
   } catch (err) { toast('変更失敗: ' + err.message); }
 }
-// クリックで塗る
-$('#slotmap-table').addEventListener('click', (e) => {
-  const cell = e.target.closest('td[data-slot]');
-  if (cell) paintSlot(cell.dataset.slot);
-});
-// ドラッグで連続して塗る（押しながらなぞる。マウス押下開始時のみ発火）
-$('#slotmap-table').addEventListener('mousedown', (e) => {
-  const cell = e.target.closest('td[data-slot]');
-  if (!cell) return;
-  paintSlot(cell.dataset.slot);
-  const move = (ev) => { const c = document.elementFromPoint(ev.clientX, ev.clientY); const t = c && c.closest && c.closest('td[data-slot]'); if (t) paintSlot(t.dataset.slot); };
-  const up = () => { document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', up); };
-  document.addEventListener('mousemove', move); document.addEventListener('mouseup', up);
-});
+// クリックで塗る（固定枠MAPと週カレンダーの両方）
+for (const gridId of ['slotmap-table', 'week-cal']) {
+  const grid = $('#' + gridId); if (!grid) continue;
+  grid.addEventListener('click', (e) => {
+    const cell = e.target.closest('td[data-slot]');
+    if (cell) paintSlot(cell.dataset.slot);
+  });
+  grid.addEventListener('mousedown', (e) => {
+    const cell = e.target.closest('td[data-slot]');
+    if (!cell) return;
+    paintSlot(cell.dataset.slot);
+    const move = (ev) => { const c = document.elementFromPoint(ev.clientX, ev.clientY); const t = c && c.closest && c.closest('td[data-slot]'); if (t) paintSlot(t.dataset.slot); };
+    const up = () => { document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', up); };
+    document.addEventListener('mousemove', move); document.addEventListener('mouseup', up);
+  });
+}
 // タッチでもなぞれる（スクロール衝突を避けるため塗れるセル上では touch-action: none）
 const style = document.createElement('style');
 style.textContent = 'td[data-slot]{touch-action:none;}';
