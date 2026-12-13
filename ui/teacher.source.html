@@ -508,7 +508,10 @@ $('#form-invoice').addEventListener('submit', async (e) => {
 // @why: 第1〜第4を自動確保・第5は振替用。枠クリックで 🟢→🍉→🍊→🍇→🍐→🔒→🔴 と切替。
 //   予約済みセルは生徒名を表示し、押しても何も起きない（保護）。
 // ============================================================
-const SLOT_TIMES = ['14:00','15:00','16:00','17:00','18:00','19:00','20:00','21:00'];
+// @why: [2026-12-13] 営業時間は 10:00-19:00 JST（src/api.js の候補補填と同じ前提）。従来は
+//   14:00-21:00 しか出しておらず、先生が午前（10:00-13:00）を閉じることも塗ることもできなかった。
+//   夜（20:00-21:00）は既存の予約データを隠さないため表示は残す。= 営業時間＋既存データの和。
+const SLOT_TIMES = ['10:00','11:00','12:00','13:00','14:00','15:00','16:00','17:00','18:00','19:00','20:00','21:00'];
 const FRUIT_CYCLE = ['open','melon','orange','grape','pear','closed','ng'];
 const FRUIT_MARK = { open:'🟢', melon:'🍉', orange:'🍊', grape:'🍇', pear:'🍐', closed:'🔒', ng:'🔴' };
 let slotmapMonth = (new Date()).toISOString().slice(0, 7); // YYYY-MM
@@ -528,7 +531,7 @@ function bulkSel(id, def) { return `<option value="${def}">${def}</option>`; }
 $('#bulk-weekday').innerHTML = WD_NAMES.map((n, i) => `<option value="${i}">${n}曜</option>`).join('');
 $('#bulk-start').innerHTML = BULK_TIMES.map((t) => `<option value="${t}">${t}</option>`).join('');
 $('#bulk-end').innerHTML = BULK_TIMES.map((t) => `<option value="${t}">${t}</option>`).join('');
-$('#bulk-start').value = '14:00'; $('#bulk-end').value = '21:00';
+$('#bulk-start').value = '10:00'; $('#bulk-end').value = '19:00';
 async function bulkSet(status) {
   const wd = Number($('#bulk-weekday').value);
   const st = $('#bulk-start').value, en = $('#bulk-end').value;
