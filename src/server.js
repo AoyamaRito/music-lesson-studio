@@ -150,6 +150,9 @@ function audit(type, payload, reason) {
 }
 // <<< /BLOCK masterAuth
 
+/** ログ用のホスト（どの URL から来たか）。PII ではない */
+function hostOf(req) { return String(req.headers['x-forwarded-host'] || req.headers.host || '').slice(0, 120); }
+
 function snapshot() {
   const store = new EventStore(eventsFile());
   const state = rebuildAll(store.allEvents());
@@ -539,6 +542,7 @@ async function handle(req, res) {
       const body = await readBody(req);
       if (auth.passwordEquals(body.password, teacherPassword()) && teacherPassword()) {
         loginLimiter.reset(key);
+        audit('LOGIN_OK', { role: 'teacher', host: hostOf(req) }, '先生ログイン成立');
         const now = Math.floor(Date.now() / 1000);
         const token = auth.sign({ role: 'teacher', exp: now + TEACHER_TTL, iat: now }, auth.secretOf(dataDir()));
         res.writeHead(200, {
@@ -547,7 +551,8 @@ async function handle(req, res) {
         });
         return res.end(JSON.stringify({ ok: true }));
       }
-      if (!loginLimiter.allow(key)) return sendJson(res, 429, { error: 'TOO_MANY_ATTEMPTS' });
+      if (!loginLimiter.allow(key)) { audit('LOGIN_THROTTLED', { role: 'teacher', host: hostOf(req) }, '試行過多'); return sendJson(res, 429, { error: 'TOO_MANY_ATTEMPTS' }); }
+      audit('LOGIN_FAILED', { role: 'teacher', host: hostOf(req) }, 'パスワード不一致');
       return sendJson(res, 401, { error: 'WRONG_PASSWORD' });
     }
     if (req.method === 'POST' && p === '/api/teacher/logout') {
@@ -651,6 +656,18 @@ async function handle(req, res) {
     // @why: [2026-12-13] 「どの URL に繋がっているか／どの設定で動いているか」が分からず
     //   ログインできない原因の切り分けに毎回時間を使った（重複サービスが2本あった）。
     //   秘密は一切返さず、設定の有無（boolean）とホストだけ返す。認証不要（公開情報のみ）。
+    // @why: [2026-12-13] 「先生がログインできない」を、先生の端末を見ずに切り分けるための窓口。
+    //   「その試行はサーバに届いたか／401 か 429 か」が分かるだけで原因の当たりが付く。
+    //   先生ログインが要る（公開すると総当たりの当たり判定に使われる）。パスワードは記録しない。
+    if (req.method === 'GET' && p === '/api/teacher/login-log') {
+      if (!teacherAuthed) return guardTeacher();
+      const store = new EventStore(eventsFile());
+      const rows = store.allEvents()
+        .filter((e) => ['LOGIN_OK', 'LOGIN_FAILED', 'LOGIN_THROTTLED'].includes(e.type))
+        .slice(-20)
+        .map((e) => ({ at: e.occurredAt, type: e.type, role: e.payload.role, host: e.payload.host || null }));
+      return sendJson(res, 200, { ok: true, recent: rows.reverse() });
+    }
     if (req.method === 'GET' && p === '/api/health') {
       const master = loadMaster();
       return sendJson(res, 200, {

@@ -98,6 +98,11 @@ const EVENT_TYPES = {
   DEVICE_APPROVED: 'DEVICE_APPROVED',     // 端末の承認（2台目以降は先生の承認が要る）
   DEVICE_REVOKED: 'DEVICE_REVOKED',       // 端末の失効（紛失・共用PCの取り消し）
   AUTH_EPOCH_BUMPED: 'AUTH_EPOCH_BUMPED', // 全端末ログアウト（署名トークンを一括失効）
+  // @why: [2026-12-13] 「先生がログインできない」の切り分けに毎回時間を使った（サーバ側は 200 なのに
+  //   画面では失敗、等）。試行の結果だけを残す（パスワードは絶対に書かない）。原因の追跡に使う。
+  LOGIN_OK: 'LOGIN_OK',             // ログイン成立（role とホストのみ）
+  LOGIN_FAILED: 'LOGIN_FAILED',     // パスワード不一致
+  LOGIN_THROTTLED: 'LOGIN_THROTTLED', // 試行過多（429）
 
   // --- Google Calendar 連携系（§3.4: 一方向反映の記録のみ。予約・残数は書き換えない） ---
   GOOGLE_SYNCED: 'GOOGLE_SYNCED',       // 反映成功（Google event ID を記録 → 冪等化の正本）
@@ -168,6 +173,9 @@ const REQUIRED_PAYLOAD = {
   // --- 認証系（個人情報なし。端末IDは乱数で、人を特定しない） ---
   [EVENT_TYPES.JOIN_CODE_ISSUED]: { studentId: 'string', expiresAt: 'string' },
   [EVENT_TYPES.JOIN_CODE_USED]:   { studentId: 'string' },
+  [EVENT_TYPES.LOGIN_OK]:         { role: 'string' },
+  [EVENT_TYPES.LOGIN_FAILED]:     { role: 'string' },
+  [EVENT_TYPES.LOGIN_THROTTLED]:  { role: 'string' },
   [EVENT_TYPES.DEVICE_APPROVED]:  { studentId: 'string', deviceId: 'string' },
   [EVENT_TYPES.DEVICE_REVOKED]:   { studentId: 'string', deviceId: 'string' },
   [EVENT_TYPES.AUTH_EPOCH_BUMPED]: { studentId: 'string' },
