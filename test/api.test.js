@@ -243,3 +243,26 @@ test('振替候補: 授業の間が閉じられていても営業時間から3�
   assert.equal(sug.candidates.length, 3, '3候補提示 (§4)');
   assert.ok(sug.candidates.every((c) => !['2025-06-10'].some((d) => c.slotKey.startsWith(d)) || !c.gapFill));
 });
+
+test('枠状態は A→B→A と塗り直しても最後の値が反映される（冪等の誤用バグ回帰）', () => {
+  const store = tmpStore(); seed(store);
+  api.setSlotAvailability(store, { slotKey: '2025-06-11T16:00', status: 'melon' }, { at: '2025-06-05T10:00:00+09:00' });
+  api.setSlotAvailability(store, { slotKey: '2025-06-11T16:00', status: 'open' }, { at: '2025-06-05T10:01:00+09:00' });
+  api.setSlotAvailability(store, { slotKey: '2025-06-11T16:00', status: 'melon' }, { at: '2025-06-05T10:02:00+09:00' });
+  assert.equal(api.buildView(store).booking.slotAvailability['2025-06-11T16:00'], 'melon');
+  // 同一値の再送だけが冪等（イベントが増えない）
+  const r = api.setSlotAvailability(store, { slotKey: '2025-06-11T16:00', status: 'melon' }, { at: '2025-06-05T10:03:00+09:00' });
+  assert.equal(r.idempotent, true);
+});
+
+test('フルーツ定員は変更・解除（null=無制限）が反映される', () => {
+  const store = tmpStore(); seed(store);
+  const q = (limit) => api.setFruitQuota(store, { month: '2025-06', fruit: 'melon', limit }, { at: '2025-06-05T10:00:00+09:00' });
+  q(2);
+  assert.equal(api.buildView(store).booking.fruitQuota['2025-06|melon'], 2);
+  q(3); // 変更が通る（冪等キーで弾かれない）
+  assert.equal(api.buildView(store).booking.fruitQuota['2025-06|melon'], 3);
+  q(null); // 解除が通る
+  assert.equal(api.buildView(store).booking.fruitQuota['2025-06|melon'], null);
+  assert.equal(q(null).idempotent, true); // 同一値の再送は冪等
+});

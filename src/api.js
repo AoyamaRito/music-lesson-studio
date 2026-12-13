@@ -478,8 +478,14 @@ function setFruitQuota(store, p, { at, actor } = {}) {
   // @why: limit=null は「定員なし（無制限）」= 定員解除。null は投影でそのまま保存し、
   //   検査側は limit != null で無制限扱いになる。
   if (p.limit !== null && (!Number.isInteger(p.limit) || p.limit < 0)) throw new ApiError('INVALID_INPUT', 'limit は 0 以上の整数または null（無制限）');
+  // @why: [2026-12-13] 冪等キーを「月+フルーツ」だけにすると、定員を 2→3 に変更しても
+  //   同一キーとして弾かれ反映されない（実際に踏んだバグ: limit=null が idempotent で無視された）。
+  //   「set」の正しい冪等は『現在値と同じなら何もしない / 違うなら必ず反映』。
+  const cur = buildView(store).booking.fruitQuota[`${p.month}|${p.fruit}`];
+  const curN = cur === undefined ? null : cur;
+  if (curN === p.limit) return { ok: true, idempotent: true, events: [] };
   return commit(store, draft(EVENT_TYPES.FRUIT_QUOTA_SET, { month: p.month, fruit: p.fruit, limit: p.limit },
-    { at, actor: actor || 'teacher', reason: `フルーツ定員: ${p.fruit} ${p.month} は ${p.limit} まで`, key: `fruitquota:${p.month}:${p.fruit}` }));
+    { at, actor: actor || 'teacher', reason: `フルーツ定員: ${p.fruit} ${p.month} は ${p.limit} まで`, key: `fruitquota:${p.month}:${p.fruit}:${store.allEvents().length}` }));
 }
 
 /** 督促・連絡を1回ずつ記録（実証で「通知が溜まる一方で履歴が残らない」問題の対策） */
@@ -555,9 +561,17 @@ function setSlotAvailability(store, p, { at, actor } = {}) {
   const { booking } = buildView(store);
   // 予約済み枠は保護（設計: 予約済みの枠は保護します）
   if (booking.slots[p.slotKey]) throw new ApiError('SLOT_CONFLICT', '予約済みの枠は変更できません');
+  // @why: [2026-12-13] 冪等キーに状態だけを含めると、ぬりえで 🍉→🟢→🍉 と塗り直したとき
+  //   3回目が「過去と同じキー」として弾かれ、画面は🍉なのに投影は🟢のままになる（実際に踏んだ）。
+  //   「set」操作の正しい冪等は『現在値と同じなら何もしない / 違うなら必ず反映』。
+  //   そのため変化なしを先に判定し、変化時はキーに現在のイベント数を混ぜて一意にする。
+  // 未設定は「open 相当」だが、明示的な open 設定は監査用に記録する（未設定とは別物）。
+  // よって『保存済みの値が同じ』ときだけ冪等にする。
+  const cur = booking.slotAvailability[p.slotKey];
+  if (cur !== undefined && cur === p.status) return { ok: true, idempotent: true, events: [] };
   return commit(store, draft(EVENT_TYPES.SLOT_AVAILABILITY_SET, {
     slotKey: p.slotKey, status: p.status,
-  }, { at, actor: actor || 'teacher', reason: '枠状態設定', key: `slotAvail:${p.slotKey}:${p.status}` }));
+  }, { at, actor: actor || 'teacher', reason: '枠状態設定', key: `slotAvail:${p.slotKey}:${p.status}:${store.allEvents().length}` }));
 }
 
 /**

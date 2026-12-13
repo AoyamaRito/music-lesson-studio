@@ -140,7 +140,9 @@ const REQUIRED_PAYLOAD = {
   [EVENT_TYPES.EXPIRY_CARRYOVER_ISSUED]: { studentId: 'string', minutes: 'number', carryOverId: 'string', grantId: 'string' },
   [EVENT_TYPES.EXPIRY_LOST]: { studentId: 'string', grantId: 'string', lostReason: 'string' },
   // --- 通知系（個人情報は recipientId 参照のみ。アドレス等は書かない） ---
-  [EVENT_TYPES.FRUIT_QUOTA_SET]: { month: 'string', fruit: 'string', limit: 'number' },
+  // limit: 'number|null' — null は「定員なし（無制限）」= 定員解除を表す（@why: 上限の解除を
+  //   イベントで表現できないと「一度設定した定員を外せない」運用上の詰まりになる）
+  [EVENT_TYPES.FRUIT_QUOTA_SET]: { month: 'string', fruit: 'string', limit: 'number|null' },
   [EVENT_TYPES.GAVE_UP]: { studentId: 'string' }, // wantedDate/reason は任意
   [EVENT_TYPES.NOTIFICATION_QUEUED]:  { notificationId: 'string', kind: 'string', recipientId: 'string', layers: 'array' },
   [EVENT_TYPES.NOTIFICATION_SENT]:    { notificationId: 'string', layer: 'string', attempt: 'number' },
@@ -183,7 +185,11 @@ function validateEvent(ev) {
   if (req) {
     if (!ev.payload || typeOf(ev.payload) !== 'object') throw new Error(`payload オブジェクトが必要 (${ev.type})`);
     for (const [k, t] of Object.entries(req)) {
-      if (typeOf(ev.payload[k]) !== t) throw new Error(`payload.${k} は ${t} 型であること (${ev.type})`);
+      // 'number|null' のような複合型表記を許す（null 許容。上記 FRUIT_QUOTA_SET 参照）
+      const allowed = t.split('|');
+      if (!allowed.includes(typeOf(ev.payload[k]))) {
+        throw new Error(`payload.${k} は ${t} 型であること (${ev.type})`);
+      }
     }
     // マスタ分離方式A: PII 直接保持の禁止
     for (const key of Object.keys(ev.payload)) {
