@@ -683,54 +683,159 @@ $('#week-next').addEventListener('click', () => { weekStartMs += 7 * 864e5; rend
 $('#week-today').addEventListener('click', () => { weekStartMs = mondayOf(Date.now()); renderWeekCal(); });
 
 // ---- ペン方式（ぬりえ）----
-// @why: [2026-12-13] ユーザー指示「ぬりえみたいなほうがいい。スイカのペン使って日をぬりつぶす的」。
-//   サイクル切替より「ペンを選んで塗る」方が直感的で、一気に塗る操作にも自然につながる。
+// @why: [2026-12-13] ユーザー指示「ぬりえみたいなほうがいい。スイカのペン使って日をぬりつぶす的」、
+//   さらに「ペイントソフトてきにやってほしく」— 単発クリックではなく、ドラッグで連続塗り・バケツで
+//   まとめて塗り・消しゴム・元に戻す（Ctrl+Z）という、ペイントソフトの操作感にする。
+let activeTool = 'pen';   // 'pen' | 'bucket' | 'eraser'
 let activePen = 'open';
+const PEN_LABEL = { open:'無条件OK', melon:'スイカ（避けたい・グループ1）', orange:'オレンジ（グループ2）', grape:'ブドウ（グループ3）', pear:'ナシ（グループ4）', closed:'未開放', ng:'絶対無理' };
+const TOOL_LABEL = { pen: 'ペン', bucket: 'バケツ（同じ色の連続領域を塗る）', eraser: '消しゴム（🟢に戻す）' };
+
 function renderPenPalette() {
   const pal = $('#pen-palette'); if (!pal) return;
-  pal.innerHTML = FRUIT_CYCLE.map((f) =>
-    `<button type="button" data-pen="${f}" aria-pressed="${f === activePen}" title="${PEN_LABEL[f]}" style="font-size:20px;padding:4px 8px;border:2px solid ${f === activePen ? 'var(--accent)' : 'transparent'};border-radius:8px;background:var(--card);cursor:pointer;">${FRUIT_MARK[f]}</button>`).join('');
+  const penBtns = FRUIT_CYCLE.map((f) =>
+    `<button type="button" data-pen="${f}" aria-pressed="${activeTool === 'pen' && f === activePen}" title="${PEN_LABEL[f]}" style="font-size:20px;padding:4px 8px;border:2px solid ${activeTool === 'pen' && f === activePen ? 'var(--accent)' : 'transparent'};border-radius:8px;background:var(--card);cursor:pointer;">${FRUIT_MARK[f]}</button>`).join('');
+  const toolBtns = ['bucket', 'eraser'].map((t) =>
+    `<button type="button" data-tool="${t}" aria-pressed="${activeTool === t}" title="${TOOL_LABEL[t]}" style="font-size:18px;padding:4px 10px;border:2px solid ${activeTool === t ? 'var(--accent)' : 'transparent'};border-radius:8px;background:var(--card);cursor:pointer;">${t === 'bucket' ? '🪣' : '🧽'}</button>`).join('');
+  const undoBtn = `<button type="button" id="paint-undo" title="元に戻す（Ctrl+Z）" style="font-size:18px;padding:4px 10px;border:2px solid transparent;border-radius:8px;background:var(--card);cursor:pointer;">↩️</button>`;
+  const now = `<span class="muted" style="font-size:12px;align-self:center;margin-left:6px;">いま: <b>${activeTool === 'pen' ? (FRUIT_MARK[activePen] + ' ' + PEN_LABEL[activePen]) : TOOL_LABEL[activeTool]}</b>（1〜7でペン / Bでバケツ / Eで消しゴム）</span>`;
+  pal.innerHTML = penBtns + '<span style="width:10px;"></span>' + toolBtns + undoBtn + now;
 }
-const PEN_LABEL = { open:'無条件OK', melon:'スイカ（避けたい・グループ1）', orange:'オレンジ（グループ2）', grape:'ブドウ（グループ3）', pear:'ナシ（グループ4）', closed:'未開放', ng:'絶対無理' };
-$('#pen-palette').addEventListener('click', (e) => {
-  const b = e.target.closest('button[data-pen]');
-  if (!b) return;
-  activePen = b.dataset.pen;
-  renderPenPalette();
-});
-async function paintSlot(slotKey) {
-  if (reservedOf(slotKey)) return; // 予約済み枠は保護
-  const status = activePen;
-  if (slotStatusOf(slotKey) === status) return; // 同じ色なら何もしない（意図しない上書き防止）
-  try {
-    await api('/api/teacher/slot-availability', { slotKey, status });
-    S.slotAvailability = S.slotAvailability || {}; S.slotAvailability[slotKey] = status;
-    for (const cell of $$(`td[data-slot="${slotKey}"]`)) {
-      cell.textContent = FRUIT_MARK[status];
-      cell.setAttribute('aria-label', `${slotKey} ${status}`);
+
+// 変更をまとめて送る（ドラッグ中は溜めて、止まったら1回で送る）
+// @why: [2026-12-13] 1セル1リクエストだとドラッグで数十回叩くことになり、体感が固まる。
+//   溜めて一括反映し、失敗時は再描画で実際の状態に戻す（画面と中身の食い違いを作らない）。
+let pending = new Map(); // slotKey -> status
+let flushTimer = null;
+let lastOp = null;      // { before: Map(slotKey->status) } 元に戻す用
+function flushPaints() {
+  flushTimer = null;
+  if (!pending.size) return;
+  const slots = [...pending.entries()].map(([slotKey, status]) => ({ slotKey, status }));
+  pending = new Map();
+  api('/api/teacher/slot-availability-batch', { slots }).then((r) => {
+    for (const s of slots) { S.slotAvailability = S.slotAvailability || {}; S.slotAvailability[s.slotKey] = s.status; }
+    if (r && r.skipped && r.skipped.length) toast(`${r.skipped.length}件は変更できませんでした（予約済み枠など）`);
+  }).catch((err) => { toast('変更失敗: ' + err.message); renderSlotMap(); });
+}
+function queuePaint(slotKey, status) {
+  if (reservedOf(slotKey)) return false; // 予約済み枠は保護
+  const cur = slotStatusOf(slotKey);
+  if (cur === status) return false;
+  if (lastOp && !lastOp.has(slotKey)) lastOp.set(slotKey, cur);
+  pending.set(slotKey, status);
+  S.slotAvailability = S.slotAvailability || {}; S.slotAvailability[slotKey] = status; // 楽観反映
+  for (const cell of $$(`td[data-slot="${slotKey}"]`)) {
+    cell.textContent = FRUIT_MARK[status];
+    cell.setAttribute('aria-label', `${slotKey} ${status}`);
+  }
+  if (!flushTimer) flushTimer = setTimeout(flushPaints, 120);
+  return true;
+}
+function paintStart() { lastOp = new Map(); }
+
+// バケツ: クリックしたセルと同じ状態が連続している領域を塗る（ペイントソフトの塗りつぶし）
+function bucketFill(startSlot) {
+  const grid = SLOT_TIMES;
+  const startStatus = slotStatusOf(startSlot);
+  const target = activeTool === 'eraser' ? 'open' : activePen;
+  if (startStatus === target) return 0;
+  const [date, time] = startSlot.split('T');
+  if (!grid.includes(time)) return 0;
+  const shiftDay = (d, n) => jstDateStr(Date.parse(d + 'T00:00:00+09:00') + n * 864e5);
+  const seen = new Set([startSlot]);
+  const stack = [[date, time]];
+  let n = 0;
+  while (stack.length && n < 400) {
+    const [d, t] = stack.pop();
+    if (queuePaint(`${d}T${t}`, target)) n++;
+    const neighbours = [
+      [d, grid[grid.indexOf(t) - 1]], [d, grid[grid.indexOf(t) + 1]],
+      [shiftDay(d, -1), t], [shiftDay(d, 1), t],
+    ];
+    for (const [nd, nt] of neighbours) {
+      if (!nt) continue;
+      const k = `${nd}T${nt}`;
+      if (seen.has(k) || !document.querySelector(`td[data-slot="${k}"]`)) continue; // 表示中の範囲だけ
+      if (slotStatusOf(k) !== startStatus) continue;
+      if (reservedOf(k)) continue;
+      seen.add(k); stack.push([nd, nt]);
     }
-  } catch (err) { toast('変更失敗: ' + err.message); }
+  }
+  return n;
 }
-// クリックで塗る（固定枠MAPと週カレンダーの両方）
+
+function applyTool(cell) {
+  const slotKey = cell.dataset.slot;
+  if (activeTool === 'eraser') return queuePaint(slotKey, 'open');
+  if (activeTool === 'bucket') { bucketFill(slotKey); return true; }
+  return queuePaint(slotKey, activePen);
+}
+
+// ペン／ツール選択
+$('#pen-palette').addEventListener('click', (e) => {
+  const undo = e.target.closest('#paint-undo');
+  if (undo) { undoPaint(); return; }
+  const pen = e.target.closest('button[data-pen]');
+  if (pen) { activePen = pen.dataset.pen; activeTool = 'pen'; renderPenPalette(); return; }
+  const tool = e.target.closest('button[data-tool]');
+  if (tool) { activeTool = tool.dataset.tool; renderPenPalette(); }
+});
+
+async function undoPaint() {
+  if (!lastOp || !lastOp.size) { toast('元に戻せる操作がありません'); return; }
+  const slots = [...lastOp.entries()].map(([slotKey, status]) => ({ slotKey, status }));
+  lastOp = null;
+  try {
+    await api('/api/teacher/slot-availability-batch', { slots });
+    for (const s of slots) { S.slotAvailability = S.slotAvailability || {}; S.slotAvailability[s.slotKey] = s.status; }
+    renderSlotMap();
+  } catch (err) { toast('元に戻せませんでした: ' + err.message); }
+}
+// キーボードショートカット（ペイントソフト風）
+document.addEventListener('keydown', (e) => {
+  const tag = (e.target && e.target.tagName) || '';
+  if (/INPUT|SELECT|TEXTAREA/.test(tag)) return;
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undoPaint(); return; }
+  const k = e.key.toLowerCase();
+  if (k === 'b') { activeTool = 'bucket'; renderPenPalette(); }
+  else if (k === 'e') { activeTool = 'eraser'; renderPenPalette(); }
+  else if (k === 'p') { activeTool = 'pen'; renderPenPalette(); }
+  else if (/^[1-7]$/.test(k)) { activePen = FRUIT_CYCLE[Number(k) - 1]; activeTool = 'pen'; renderPenPalette(); }
+});
+
+// ポインタで塗る（固定枠MAPと週カレンダーの両方。マウスも指も同じ経路）
 for (const gridId of ['slotmap-table', 'week-cal']) {
   const grid = $('#' + gridId); if (!grid) continue;
-  grid.addEventListener('click', (e) => {
-    const cell = e.target.closest('td[data-slot]');
-    if (cell) paintSlot(cell.dataset.slot);
-  });
-  grid.addEventListener('mousedown', (e) => {
-    const cell = e.target.closest('td[data-slot]');
+  let painting = false;
+  const cellAt = (ev) => { const el = document.elementFromPoint(ev.clientX, ev.clientY); return el && el.closest ? el.closest('td[data-slot]') : null; };
+  grid.addEventListener('pointerdown', (ev) => {
+    const cell = ev.target.closest('td[data-slot]');
     if (!cell) return;
-    paintSlot(cell.dataset.slot);
-    const move = (ev) => { const c = document.elementFromPoint(ev.clientX, ev.clientY); const t = c && c.closest && c.closest('td[data-slot]'); if (t) paintSlot(t.dataset.slot); };
-    const up = () => { document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', up); };
-    document.addEventListener('mousemove', move); document.addEventListener('mouseup', up);
+    if (ev.button === 2) { // 右クリックは消しゴム相当
+      queuePaint(cell.dataset.slot, 'open'); return;
+    }
+    ev.preventDefault();
+    painting = true;
+    try { grid.setPointerCapture(ev.pointerId); } catch (_) { /* 非対応環境では無視 */ }
+    paintStart();
+    applyTool(cell);
   });
+  grid.addEventListener('pointermove', (ev) => {
+    if (!painting || activeTool === 'bucket') return;
+    const cell = cellAt(ev);
+    if (cell) applyTool(cell);
+  });
+  const end = () => { painting = false; if (flushTimer) flushPaints(); };
+  grid.addEventListener('pointerup', end);
+  grid.addEventListener('pointercancel', end);
+  grid.addEventListener('pointerleave', end);
+  grid.addEventListener('contextmenu', (ev) => { if (ev.target.closest('td[data-slot]')) ev.preventDefault(); });
 }
 // タッチでもなぞれる（スクロール衝突を避けるため塗れるセル上では touch-action: none）
-const style = document.createElement('style');
-style.textContent = 'td[data-slot]{touch-action:none;}';
-document.head.appendChild(style);
+const paintStyle = document.createElement('style');
+paintStyle.textContent = 'td[data-slot]{touch-action:none;user-select:none;cursor:crosshair;}';
+document.head.appendChild(paintStyle);
 
 // 自動更新の render 後に固定枠MAPも再描画する（function宣言は再代入可）
 const _renderSlotBase = render;

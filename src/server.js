@@ -409,6 +409,18 @@ async function handle(req, res) {
         '/api/teacher/notice': (b) => { const { store: st2 } = snapshot(); return api.queueNotice(st2, b, { at: new Date().toISOString() }); },
         '/api/teacher/gave-up': (b) => { const { store: st2 } = snapshot(); return api.logGaveUp(st2, b, { at: new Date().toISOString() }); },
         '/api/teacher/slot-availability': (b) => { const { store: st2 } = snapshot(); return api.setSlotAvailability(st2, { slotKey: b.slotKey, status: b.status }, { at: new Date().toISOString() }); },
+        // @why: [2026-12-13] ぬりえのバケツ塗り・元に戻すは数十セルを一度に変える。1セル1リクエストでは
+        //   操作が遅く、途中失敗で半端な状態になるため、一括適用の経路を用意する（各セルはイベントとして残る）。
+        '/api/teacher/slot-availability-batch': (b) => {
+          const { store: st2 } = snapshot();
+          const at = new Date().toISOString();
+          const applied = [], skipped = [];
+          for (const s of (Array.isArray(b && b.slots) ? b.slots : [])) {
+            try { api.setSlotAvailability(st2, { slotKey: s.slotKey, status: s.status }, { at }); applied.push(s.slotKey); }
+            catch (e) { skipped.push({ slotKey: s.slotKey, code: e.code || 'ERROR' }); }
+          }
+          return { ok: true, applied, skipped };
+        },
         '/api/teacher/fruit-quota': (b) => { const { store: st2 } = snapshot(); return api.setFruitQuota(st2, { month: b.month, fruit: b.fruit, limit: b.limit }, { at: new Date().toISOString() }); },
       };
       const fn = map[p];

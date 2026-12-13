@@ -266,3 +266,25 @@ test('フルーツ定員は変更・解除（null=無制限）が反映される
   assert.equal(api.buildView(store).booking.fruitQuota['2025-06|melon'], null);
   assert.equal(q(null).idempotent, true); // 同一値の再送は冪等
 });
+
+test('一括枠設定（バケツ・元に戻す用）: まとめて反映され、予約済み枠はスキップされる', () => {
+  const store = tmpStore(); seed(store);
+  api.submitReservation(store, { studentId: 's1', submissionId: 'sub1', candidateDatetimes: [LESSON], hopeCount: 1 }, { at: '2025-06-05T10:00:00+09:00' });
+  api.approveSubmission(store, { submissionId: 'sub1', approvedCandidateIds: ['sub1-c1'] }, { at: '2025-06-05T10:00:00+09:00' });
+  api.confirmReservation(store, { studentId: 's1', reservationId: 'r1', minutes: 60, datetime: LESSON, slotKey: '2025-06-10T16:00' }, { at: '2025-06-05T10:00:00+09:00' });
+  // 予約済み枠を混ぜて一括適用 → 予約済みだけ弾かれる（サーバー側のバッチ処理と同じ手順）
+  const targets = [
+    { slotKey: '2025-06-11T10:00', status: 'melon' },
+    { slotKey: '2025-06-11T11:00', status: 'melon' },
+    { slotKey: '2025-06-10T16:00', status: 'closed' }, // 予約済み
+  ];
+  const applied = [], skipped = [];
+  for (const t of targets) {
+    try { api.setSlotAvailability(store, t, { at: '2025-06-05T10:00:00+09:00' }); applied.push(t.slotKey); } catch (e) { skipped.push(e.code); }
+  }
+  const v = api.buildView(store).booking;
+  assert.equal(v.slotAvailability['2025-06-11T10:00'], 'melon');
+  assert.equal(v.slotAvailability['2025-06-11T11:00'], 'melon');
+  assert.equal(applied.length, 2);
+  assert.deepEqual(skipped, ['SLOT_CONFLICT']);
+});
