@@ -219,10 +219,14 @@ function loadSid() {
 function showStudentLogin() {
   const ov = $('#sid-overlay'); if (!ov) return;
   ov.style.display = 'flex';
+  // @why: モーダル表示中は背後のUIを inert（操作不能・支援技術からも隠す）にする。
+  //   モーダルの下のボタンが「押せるように見えて押せない」状態をなくす（yui 指摘の遮蔽解消）。
+  document.querySelectorAll('header.app, nav.tabs, main, footer').forEach((el) => el.setAttribute('inert', ''));
 }
 function applySid(id) {
   SID = id; localStorage.setItem('demoSid', id);
   const ov = $('#sid-overlay'); if (ov) ov.style.display = 'none';
+  document.querySelectorAll('[inert]').forEach((el) => el.removeAttribute('inert'));
   loadAll();
 }
 document.addEventListener('DOMContentLoaded', () => {
