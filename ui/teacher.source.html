@@ -295,7 +295,9 @@
       <button class="btn quiet" id="slotmap-next">次の月 →</button>
       <label class="f">曜日<select id="slotmap-weekday"></select></label>
     </div>
-    <div class="table-card">
+    <!-- @why: [2026-12-13] 狭い画面で表が潰れる/画面が横に伸びるのを防ぐ。表は最小幅を保ち、
+         親のカード内で横スクロールさせる（潰すと塗れなくなる）。 -->
+    <div class="table-card" style="overflow-x:auto;">
       <table id="slotmap-table" class="grid-fixed"></table>
     </div>
     <h2>週カレンダー（月曜はじまり・縦は時間軸）</h2>
@@ -427,18 +429,24 @@ function render() {
   sel.innerHTML = S.students.map((s) => `<option value="${s.studentId}">${esc(s.name)}</option>`).join('');
   const il = $('#invoice-list'); il.innerHTML = '';
   if (!S.invoices.length) il.innerHTML = '<div class="empty">請求データはありません</div>';
+  // @why: [2026-12-13] ユーザー報告「UIくずれているぞ」。請求データに金額の欠けた行（過去の検証で
+  //   作られた不正な請求など）が1件混ざるだけで inv.amount.toLocaleString() が例外を投げ、
+  //   render() 全体が中断してカレンダー等が空になっていた。表示は数値化して欠損に耐える形にする。
+  const yen = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0).toLocaleString();
   for (const inv of S.invoices) {
-    const paid = inv.paidAmount, rest = inv.amount - paid;
+    const amount = Number.isFinite(Number(inv.amount)) ? Number(inv.amount) : 0;
+    const paid = Number.isFinite(Number(inv.paidAmount)) ? Number(inv.paidAmount) : 0;
+    const rest = amount - paid;
     const rc = (inv.receipts || []).map((r) => `領収 ${r.receiptId}`).join(' / ');
     const statusChip = rest > 0
       ? (inv.status === 'cancelled' ? '<span class="chip cancelled">取消</span>' : '<span class="chip pending">入金待ち</span>')
       : '<span class="chip confirmed">入金済み</span>';
     il.insertAdjacentHTML('beforeend', `<div class="card">
-      <h3>${esc(inv.studentName)} — ${esc(inv.month)} ${inv.amount.toLocaleString()}円 ${statusChip}</h3>
-      <div class="muted">入金 ${paid.toLocaleString()}円 ／ 残 ${rest.toLocaleString()}円</div>
-      <div class="muted">決済: ${(inv.payments || []).map((p) => `${p.providerTxId} ${p.amount.toLocaleString()}円${p.method ? '（' + esc(p.method) + '）' : ''}`).join(', ') || 'なし'} ${rc}</div>
+      <h3>${esc(inv.studentName)} — ${esc(inv.month)} ${yen(amount)}円 ${statusChip}${amount === 0 ? '<span class="chip cancelled">金額未設定</span>' : ''}</h3>
+      <div class="muted">入金 ${yen(paid)}円 ／ 残 ${yen(rest)}円</div>
+      <div class="muted">決済: ${(inv.payments || []).map((p) => `${p.providerTxId} ${yen(p.amount)}円${p.method ? '（' + esc(p.method) + '）' : ''}`).join(', ') || 'なし'} ${rc}</div>
       <div class="btn-row">
-        ${rest > 0 && inv.status === 'open' ? `<button class="btn" data-inv="${inv.invoiceId}" data-rest="${rest}" data-act="pay">入金登録（残額 ${rest.toLocaleString()}円）</button>` : ''}
+        ${rest > 0 && inv.status === 'open' ? `<button class="btn" data-inv="${inv.invoiceId}" data-rest="${rest}" data-act="pay">入金登録（残額 ${yen(rest)}円）</button>` : ''}
         <button class="btn sub" data-inv="${inv.invoiceId}" data-act="receipt">領収書データ発行</button>
       </div>
     </div>`);
@@ -613,7 +621,7 @@ function renderSlotMap() {
   $('#slotmap-month').textContent = `${slotmapMonth.replace('-', '/')}（${WD_NAMES[slotmapWeekday]}曜）`;
   let html = '<colgroup><col class="c-time">' + '<col span="5"></colgroup><thead><tr><th>時刻</th>' + [1,2,3,4,5].map((n) =>
     { const d = nthDate(slotmapMonth, slotmapWeekday, n);
-      return `<th>${n===5?'第5・振替':'第'+n}${d ? `<br><span style="font-weight:400;font-size:11px;">${d.slice(5)}</span>` : '<br><span style="font-weight:400;font-size:11px;">なし</span>'}</th>`; }).join('') + '</tr></thead><tbody>';
+      return `<th>${n===5?'⑤振替':'第'+n}${d ? `<br><span style="font-weight:400;font-size:10px;">${d.slice(5).replace('-','/')}</span>` : '<br><span style="font-weight:400;font-size:10px;">なし</span>'}</th>`; }).join('') + '</tr></thead><tbody>';
   for (const time of SLOT_TIMES) {
     html += `<tr><td>${time}</td>`;
     for (let n = 1; n <= 5; n++) {
@@ -703,7 +711,7 @@ function renderWeekCal() {
     const d = jstDateStr(ms);
     const isToday = ms === todayMs;
     const color = i === 5 ? '#4a6fa5' : i === 6 ? 'var(--danger)' : 'var(--ink)';
-    html += `<th style="padding:6px;border:1px solid var(--line);${isToday ? 'background:var(--accent-soft);' : ''}color:${color};font-weight:600;">${WD_MON[i]}<br><span style="font-weight:400;font-size:11px;">${d.slice(5).replace('-','/')}</span></th>`;
+    html += `<th style="padding:3px 1px;border:1px solid var(--line);${isToday ? 'background:var(--accent-soft);' : ''}color:${color};font-weight:600;">${WD_MON[i]}<br><span style="font-weight:400;font-size:10px;letter-spacing:-0.5px;">${d.slice(8)}</span></th>`;
   });
   html += '</tr></thead><tbody>';
   for (const time of SLOT_TIMES) {
@@ -757,7 +765,7 @@ function renderPenPalette() {
   //   名前は短い表記にし、ブロックは固定幅（.pen-now の width）にして、長文は省略表示にする。
   const PEN_SHORT = { open:'無条件OK', melon:'スイカ', orange:'オレンジ', grape:'ブドウ', pear:'ナシ', closed:'未開放', ng:'絶対無理' };
   const NOW = {
-    pen: () => ({ mark: FRUIT_MARK[activePen], name: `${PEN_SHORT[activePen]}のペン`, hint: 'ドラッグで塗る' }),
+    pen: () => ({ mark: FRUIT_MARK[activePen], name: PEN_SHORT[activePen], hint: 'ドラッグで塗る' }),
     bucket: () => ({ mark: '🪣', name: 'バケツ', hint: '同じ色の範囲を塗る' }),
     eraser: () => ({ mark: '🧽', name: '消しゴム', hint: '🟢（無条件OK）に戻す' }),
   };
@@ -766,7 +774,7 @@ function renderPenPalette() {
     + `<span class="pen-now-mark">${n.mark}</span>`
     + `<span class="pen-now-text"><b>いま: ${n.name}</b><span class="muted">${n.hint}</span></span></div>`;
   const html = now + penBtns + '<span style="width:10px;"></span>' + toolBtns + undoBtn
-    + `<span class="muted" style="font-size:11px;align-self:center;margin-left:auto;">1〜7 ペン / B バケツ / E 消しゴム / Ctrl+Z 戻す</span>`;
+    + `<span class="muted" style="font-size:11px;align-self:center;margin-left:auto;flex:1 1 100%;">1〜7 ペン / B バケツ / E 消しゴム / Ctrl+Z 戻す</span>`;
   for (const pal of pals) { pal.innerHTML = html; pal.dataset.tool = activeTool; }
   if (typeof document !== 'undefined' && document.body) {
     document.body.classList.toggle('tool-bucket', activeTool === 'bucket');
@@ -915,8 +923,14 @@ const paintStyle = document.createElement('style');
 paintStyle.textContent = 'td[data-slot]{touch-action:none;user-select:none;cursor:crosshair;}\n'
   // @why: [2026-12-13] グリッドの寸法を文字列長から切り離す（table-layout:fixed + 固定行高 + 省略表示）。
   + 'table.grid-fixed{table-layout:fixed;width:100%;border-collapse:collapse;}\n'
-  + 'table.grid-fixed th,table.grid-fixed td{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;'
+  // @why: [2026-12-13] 見出し(th)まで nowrap+ellipsis にすると「第5・振替」「12/07」が切れて
+  //   崩れて見える（実測: 幅45pxに対し内容69px）。見出しは折り返しを許し、データ行(td)だけ省略する。
+  + 'table.grid-fixed th{height:auto;padding:2px 3px;box-sizing:border-box;vertical-align:middle;'
+  + 'font-size:11px;line-height:1.15;white-space:normal;word-break:break-word;}\n'
+  + 'table.grid-fixed td{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;'
   + 'height:34px;padding:2px 4px;box-sizing:border-box;vertical-align:middle;}\n'
+  // 狭い画面では列を潰さず、横スクロールで使えるようにする（潰すと塗れない）
+  + 'table.grid-fixed{min-width:520px;}\n'
   + 'table.grid-fixed col.c-time{width:58px;}\n'
   + 'table.grid-fixed td.reserved{font-size:11px;}\n'
   // 定員に達したフルーツ枠は「外側を赤く」— 内側の絵文字は保ったまま、縁と背景で警告する
@@ -936,8 +950,16 @@ paintStyle.textContent = 'td[data-slot]{touch-action:none;user-select:none;curso
 document.head.appendChild(paintStyle);
 
 // 自動更新の render 後に固定枠MAPも再描画する（function宣言は再代入可）
+// @why: [2026-12-13] 1つのセクションの例外で画面全体（カレンダー含む）が空になるのを防ぐ。
+//   壊れたデータ1件で UI が全滅するのは現場で致命的なので、セクションを独立して守る。
 const _renderSlotBase = render;
-render = function () { _renderSlotBase(); if (S) renderSlotMap(); };
+render = function () {
+  try { _renderSlotBase(); }
+  catch (err) { console.error('render error:', err); if (typeof toast === 'function') toast('表示エラー: ' + err.message); }
+  if (!S) return;
+  try { renderSlotMap(); }
+  catch (err) { console.error('slotmap render error:', err); if (typeof toast === 'function') toast('カレンダー表示エラー: ' + err.message); }
+};
 
 refresh(); setupAuto();
 const ss = $('#student-search'); if (ss) ss.addEventListener('input', () => render());

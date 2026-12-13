@@ -85,3 +85,19 @@ test('フルーツ定員に達した枠は赤枠（quota-out）で示される',
   assert.equal(api.isFruitExhausted('2026-12-14T10:00', 'open'), false, '通常枠は赤枠でない');
   assert.equal(api.isFruitExhausted('2027-01-05T10:00', 'melon'), false, '定員は月ごとに独立');
 });
+
+test('生成物のグリッドは見出しの折り返しと横スクロールを許し、見切れを起こさない', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'teacher.html'), 'utf8');
+  // 見出し(th)は nowrap+ellipsis にしない（「第5・振替」「12/07」等が切れて崩れる）
+  assert.ok(/table\.grid-fixed th\{[^}]*white-space:normal/.test(html), 'th は折り返しを許すこと');
+  // データ行(td)は省略表示
+  assert.ok(/table\.grid-fixed td\{[^}]*text-overflow:ellipsis/.test(html), 'td は省略表示であること');
+  // 狭い画面で潰れないよう最小幅＋親でスクロール
+  assert.ok(/table\.grid-fixed\{min-width:520px;\}/.test(html), '最小幅があること');
+  assert.ok(/id="slotmap-table"[^]*?/.test(html));
+  assert.ok(html.includes('overflow-x:auto'), 'スクロール可能な親があること');
+  // 「いま:」ブロックは固定幅（文字数でパレットがずれない）
+  assert.ok(/\.pen-now\{[^}]*flex:0 0 178px/.test(html), 'pen-now は固定幅');
+});
