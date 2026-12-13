@@ -301,7 +301,7 @@
       <label class="f">曜日<select id="slotmap-weekday"></select></label>
     </div>
     <div class="table-card">
-      <table id="slotmap-table"></table>
+      <table id="slotmap-table" class="grid-fixed"></table>
     </div>
     <h2>週カレンダー（月曜はじまり・縦は時間軸）</h2>
     <p class="muted">ペンで塗れます（予約済みの枠は保護）。上から下へ時間が進みます。</p>
@@ -313,7 +313,7 @@
       <button class="btn quiet" id="week-today">今週</button>
     </div>
     <div class="table-card" style="overflow-x:auto;">
-      <table id="week-cal" style="width:100%;border-collapse:collapse;font-size:12px;"></table>
+      <table id="week-cal" class="grid-fixed" style="font-size:12px;"></table>
     </div>
   </section>
 </main>
@@ -633,7 +633,7 @@ function renderSlotMap() {
   const t = $('#slotmap-table'); if (!t) return;
   renderPenPalette();
   $('#slotmap-month').textContent = `${slotmapMonth.replace('-', '/')}（${WD_NAMES[slotmapWeekday]}曜）`;
-  let html = '<thead><tr><th>時刻</th>' + [1,2,3,4,5].map((n) =>
+  let html = '<colgroup><col class="c-time">' + '<col span="5"></colgroup><thead><tr><th>時刻</th>' + [1,2,3,4,5].map((n) =>
     { const d = nthDate(slotmapMonth, slotmapWeekday, n);
       return `<th>${n===5?'第5・振替':'第'+n}${d ? `<br><span style="font-weight:400;font-size:11px;">${d.slice(5)}</span>` : '<br><span style="font-weight:400;font-size:11px;">なし</span>'}</th>`; }).join('') + '</tr></thead><tbody>';
   for (const time of SLOT_TIMES) {
@@ -643,7 +643,10 @@ function renderSlotMap() {
       if (!date) { html += '<td class="muted">—</td>'; continue; }
       const slotKey = `${date}T${time}`;
       const res = reservedOf(slotKey);
-      if (res) { html += `<td data-slot="${slotKey}" style="background:var(--accent-soft);font-weight:600;">${esc(res.studentName || res.studentId)}</td>`; }
+      // @why: [2026-12-13] ユーザー指摘「グリッドが文字列の長さで大きさ変わるのいらつくから固定にして」。
+      //   生徒名の長さで列幅が動くと、塗る位置がずれて誤操作の原因になる。名前は省略記号で切り、
+      //   全文は title（長押し/ホバー）で読めるようにする。
+      if (res) { html += `<td data-slot="${slotKey}" class="reserved" title="${esc(res.studentName || res.studentId)}" style="background:var(--accent-soft);font-weight:600;">${esc(res.studentName || res.studentId)}</td>`; }
       else {
         const st = slotStatusOf(slotKey);
         html += `<td data-slot="${slotKey}" style="text-align:center;cursor:pointer;font-size:18px;" role="button" tabindex="0" aria-label="${slotKey} ${st}">${FRUIT_MARK[st]}</td>`;
@@ -700,7 +703,8 @@ function renderWeekCal() {
     const a = jstDateStr(weekStartMs).replace(/-/g, '/').slice(5), b = jstDateStr(days[6]).replace(/-/g, '/').slice(5);
     lab.textContent = `${jstDateStr(weekStartMs).slice(0,4)}年 ${a} 〜 ${b}`;
   }
-  let html = '<thead><tr><th style="padding:6px;border:1px solid var(--line);background:var(--accent-soft);">時間</th>';
+  let html = '<colgroup><col class="c-time"><col span="7"></colgroup>'
+    + '<thead><tr><th style="padding:6px;border:1px solid var(--line);background:var(--accent-soft);">時間</th>';
   days.forEach((ms, i) => {
     const d = jstDateStr(ms);
     const isToday = ms === todayMs;
@@ -714,7 +718,7 @@ function renderWeekCal() {
       const slotKey = `${jstDateStr(ms)}T${time}`;
       const res = reservedOf(slotKey);
       if (res) {
-        html += `<td data-slot="${slotKey}" style="border:1px solid var(--line);padding:4px;background:var(--accent-soft);font-weight:600;font-size:11px;text-align:center;">${esc(res.studentName || res.studentId)}</td>`;
+        html += `<td data-slot="${slotKey}" class="reserved" title="${esc(res.studentName || res.studentId)}" style="border:1px solid var(--line);padding:4px;background:var(--accent-soft);font-weight:600;font-size:11px;text-align:center;">${esc(res.studentName || res.studentId)}</td>`;
       } else {
         const st = slotStatusOf(slotKey);
         html += `<td data-slot="${slotKey}" title="${slotKey} ${st}" style="border:1px solid var(--line);padding:4px;text-align:center;cursor:pointer;font-size:16px;touch-action:none;">${FRUIT_MARK[st]}</td>`;
@@ -911,6 +915,12 @@ for (const gridId of ['slotmap-table', 'week-cal']) {
 // タッチでもなぞれる（スクロール衝突を避けるため塗れるセル上では touch-action: none）
 const paintStyle = document.createElement('style');
 paintStyle.textContent = 'td[data-slot]{touch-action:none;user-select:none;cursor:crosshair;}\n'
+  // @why: [2026-12-13] グリッドの寸法を文字列長から切り離す（table-layout:fixed + 固定行高 + 省略表示）。
+  + 'table.grid-fixed{table-layout:fixed;width:100%;border-collapse:collapse;}\n'
+  + 'table.grid-fixed th,table.grid-fixed td{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;'
+  + 'height:34px;padding:2px 4px;box-sizing:border-box;vertical-align:middle;}\n'
+  + 'table.grid-fixed col.c-time{width:58px;}\n'
+  + 'table.grid-fixed td.reserved{font-size:11px;}\n'
   + 'body.tool-bucket td[data-slot]{cursor:copy;}\n'
   + 'body.tool-eraser td[data-slot]{cursor:grab;}\n'
   + '.pen-palette-bar{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:8px 0;padding:6px;'
