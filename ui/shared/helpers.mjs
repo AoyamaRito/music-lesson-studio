@@ -15,9 +15,20 @@ export function fmt(iso) {
 }
 
 export async function api(path, opt) {
-  // opt が body そのもの（method 等を持たないオブジェクト）なら POST JSON に正規化する
-  let o = opt || {};
-  if (o && !o.method && !o.headers && !o.body) o = { method: 'POST', body: o };
+  // opt を省略した呼び出し（api('/api/xxx')）は GET。
+  // @why: [2026-12-13] 以前は「opt が body そのもの」を無条件に POST 正規化していたため、
+  //   opt 省略時も {} が body と誤認され、GET したい呼び出しまで POST で飛んでいた。
+  //   その結果 POST マップに無い GET 専用API（/api/teacher/state 等）が 404 not found になった
+  //   （実際にブラウザで『api/teacher/state 404』として観測）。引数の個数で判別する。
+  let o;
+  if (arguments.length < 2) {
+    o = { method: 'GET' };
+  } else if (opt && !opt.method && !opt.headers && !opt.body) {
+    // opt が body そのもの（method 等を持たないオブジェクト）なら POST JSON に正規化する
+    o = { method: 'POST', body: opt };
+  } else {
+    o = opt || {};
+  }
   const init = Object.assign({ credentials: 'same-origin', headers: { 'Content-Type': 'application/json' } }, o);
   if (init.body && typeof init.body !== 'string') init.body = JSON.stringify(init.body);
   const res = await fetch(path, init);
