@@ -621,6 +621,25 @@ function nthDate(ym, weekday, n) {
   return day <= dim ? `${ym}-${String(day).padStart(2,'0')}` : null;
 }
 
+// フルーツ定員が尽きた（残り0）かを判定する。
+// @why: [2026-12-13] ユーザー指摘「フルーツですが枠ゼロになった時点で外側を赤く塗りつぶしたほうがわかる」。
+//   消化数と定員を数字で見せるだけでは、現場で塗っているときに「これはもう受けられない枠」だと
+//   気づきにくい。定員に達したフルーツの枠は、その場で赤い縁取りにして一目で分かるようにする。
+const FRUITS = ['melon', 'orange', 'grape', 'pear'];
+function fruitQuotaOf(month, fruit) {
+  const quota = (S && S.booking && S.booking.fruitQuota) || {};
+  const usage = (S && S.booking && S.booking.fruitUsage) || {};
+  const qk = Object.keys(quota).find((k) => k.startsWith(month + '|') && k.endsWith('|' + fruit));
+  const uk = Object.keys(usage).find((k) => k.startsWith(month + '|') && k.endsWith('|' + fruit));
+  const limit = qk === undefined ? null : quota[qk];   // null = 無制限
+  const used = uk === undefined ? 0 : usage[uk];
+  return { limit, used, remaining: limit === null ? Infinity : Math.max(0, limit - used), exhausted: limit !== null && used >= limit };
+}
+function isFruitExhausted(slotKey, status) {
+  if (!FRUITS.includes(status)) return false;
+  return fruitQuotaOf(slotKey.slice(0, 7), status).exhausted;
+}
+
 function slotStatusOf(slotKey) {
   // 未設定の枠は講師側では 🟢（無条件OK・既定）として扱う（API側も unset は候補に含める）
   return (S.slotAvailability && S.slotAvailability[slotKey]) || 'open';
@@ -649,7 +668,8 @@ function renderSlotMap() {
       if (res) { html += `<td data-slot="${slotKey}" class="reserved" title="${esc(res.studentName || res.studentId)}" style="background:var(--accent-soft);font-weight:600;">${esc(res.studentName || res.studentId)}</td>`; }
       else {
         const st = slotStatusOf(slotKey);
-        html += `<td data-slot="${slotKey}" style="text-align:center;cursor:pointer;font-size:18px;" role="button" tabindex="0" aria-label="${slotKey} ${st}">${FRUIT_MARK[st]}</td>`;
+        const out = isFruitExhausted(slotKey, st);
+        html += `<td data-slot="${slotKey}" class="${out ? 'quota-out' : ''}" title="${slotKey} ${st}${out ? '（今月の定員に達しました）' : ''}" style="text-align:center;cursor:pointer;font-size:18px;" role="button" tabindex="0" aria-label="${slotKey} ${st}${out ? ' 定員到達' : ''}">${FRUIT_MARK[st]}</td>`;
       }
     }
     html += '</tr>';
@@ -664,7 +684,10 @@ function renderSlotMap() {
       const lim = key ? key[1] : '';
       const used = Object.entries(usage).find(([k]) => k.endsWith('|' + f) && k.startsWith(slotmapMonth));
       const u = used ? used[1] : 0;
-      return `<label class="f" style="display:flex;align-items:center;gap:4px;">${FRUIT_MARK[f]} <span style="font-size:13px;">${u}${lim !== '' ? ' / ' + lim : ''}</span><input type="number" min="0" value="${lim}" data-fruit="${f}" style="width:52px;" placeholder="無制限"></label>`;
+      const exhausted = lim !== '' && u >= Number(lim);
+      return `<label class="f" style="display:flex;align-items:center;gap:4px;${exhausted ? 'padding:2px 6px;border:2px solid var(--danger);border-radius:8px;' : ''}">${FRUIT_MARK[f]} `
+        + `<span style="font-size:13px;${exhausted ? 'color:var(--danger);font-weight:700;' : ''}">${u}${lim !== '' ? ' / ' + lim : ''}${exhausted ? ' 満' : ''}</span>`
+        + `<input type="number" min="0" value="${lim}" data-fruit="${f}" style="width:52px;" placeholder="無制限"></label>`;
     }).join('') + '<button class="btn quiet" id="quota-save">定員を保存</button>';
     $('#quota-save').addEventListener('click', async () => {
       let n = 0;
@@ -721,7 +744,8 @@ function renderWeekCal() {
         html += `<td data-slot="${slotKey}" class="reserved" title="${esc(res.studentName || res.studentId)}" style="border:1px solid var(--line);padding:4px;background:var(--accent-soft);font-weight:600;font-size:11px;text-align:center;">${esc(res.studentName || res.studentId)}</td>`;
       } else {
         const st = slotStatusOf(slotKey);
-        html += `<td data-slot="${slotKey}" title="${slotKey} ${st}" style="border:1px solid var(--line);padding:4px;text-align:center;cursor:pointer;font-size:16px;touch-action:none;">${FRUIT_MARK[st]}</td>`;
+        const out = isFruitExhausted(slotKey, st);
+        html += `<td data-slot="${slotKey}" class="${out ? 'quota-out' : ''}" title="${slotKey} ${st}${out ? '（今月の定員に達しました）' : ''}" style="border:1px solid var(--line);padding:4px;text-align:center;cursor:pointer;font-size:16px;touch-action:none;">${FRUIT_MARK[st]}</td>`;
       }
     }
     html += '</tr>';
@@ -924,6 +948,8 @@ paintStyle.textContent = 'td[data-slot]{touch-action:none;user-select:none;curso
   + 'height:34px;padding:2px 4px;box-sizing:border-box;vertical-align:middle;}\n'
   + 'table.grid-fixed col.c-time{width:58px;}\n'
   + 'table.grid-fixed td.reserved{font-size:11px;}\n'
+  // 定員に達したフルーツ枠は「外側を赤く」— 内側の絵文字は保ったまま、縁と背景で警告する
+  + 'table.grid-fixed td.quota-out{box-shadow:inset 0 0 0 3px var(--danger);background:rgba(200,0,0,.10);border-radius:2px;}\n'
   + 'body.tool-bucket td[data-slot]{cursor:copy;}\n'
   + 'body.tool-eraser td[data-slot]{cursor:grab;}\n'
   + '.pen-now{display:flex;align-items:center;gap:8px;flex:0 0 178px;width:178px;min-width:178px;'

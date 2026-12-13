@@ -68,3 +68,20 @@ test('共通部品（helpers）が両画面にインライン展開されてい�
 // >>> BLOCK footer type=footer
 // node --test から実行される（このファイル自体は何も起動しない）
 // <<< /BLOCK footer
+
+test('フルーツ定員に達した枠は赤枠（quota-out）で示される', () => {
+  // UIソースの判定ロジック（fruitQuotaOf / isFruitExhausted）をそのまま評価して検証する
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const src = fs.readFileSync(path.join(__dirname, '..', 'ui', 'teacher.source.html'), 'utf8');
+  const start = src.indexOf('const FRUITS =');
+  const end = src.indexOf('function slotStatusOf');
+  assert.ok(start > 0 && end > start, '判定ロジックが見つからない');
+  const code = src.slice(start, end);
+  const S = { booking: { fruitQuota: { '2026-12|melon': 2, '2026-12|grape': 0 }, fruitUsage: { '2026-12|melon': 2 } } };
+  const api = new Function('S', 'esc', `${code}\nreturn { isFruitExhausted };`)(S, (x) => x);
+  assert.equal(api.isFruitExhausted('2026-12-14T10:00', 'melon'), true, '消化2/定員2 は赤枠');
+  assert.equal(api.isFruitExhausted('2026-12-14T10:00', 'grape'), true, '定員0 は赤枠');
+  assert.equal(api.isFruitExhausted('2026-12-14T10:00', 'open'), false, '通常枠は赤枠でない');
+  assert.equal(api.isFruitExhausted('2027-01-05T10:00', 'melon'), false, '定員は月ごとに独立');
+});
