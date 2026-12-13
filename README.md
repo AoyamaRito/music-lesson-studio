@@ -36,6 +36,36 @@
 
 判断待ち項目は notes/OPEN-QUESTIONS.md に集約。
 
+## デプロイ（Railway・2026-12-13 実測で確定）
+
+正は **git 連携サービス `music-lesson-studio`（branch main）**。push すると自動でデプロイされる。
+もう1本 `lesson-studio-app` があるが、これは git 未連携の手動デプロイで**データも別**（重複）。
+共有する URL は正のサービス側に統一すること。
+
+### 必須の環境変数
+
+| 変数 | 値 | 欠けると |
+|---|---|---|
+| `TEACHER_PASSWORD` | 教室の先生パスワード | ログインできない（未設定時は demo 値で素通しにしない設計） |
+| `AUTH_STRICT` | `1` | 署名トークン・参加コードが必要な厳格モードにならない |
+| `MusicStudio_DATA` | `/data/music-lesson-studio` | **ボリュームを使わず、再デプロイでデータが消える**（実測で踏んだ） |
+
+`MusicStudio_DATA` を設定しないと、アプリはリポジトリ配下の `./data` に書く。ボリュームは `/data` に
+マウントされているため、**設定漏れ＝永続化されない**。ボリューム名は `music-lesson-studio-volume`。
+
+### 反映の確認（push だけで終わらせない）
+
+```bash
+railway variables -s music-lesson-studio | grep -E 'TEACHER_PASSWORD|AUTH_STRICT|MusicStudio_DATA'
+railway redeploy -s music-lesson-studio --yes      # 環境変数を変えた時
+curl -s -o /dev/null -w '%{http_code}\n' -X POST $URL/api/teacher/login \
+  -H 'content-type: application/json' -d "{\"password\":\"$TEACHER_PASSWORD\"}"   # 200
+curl -s -D- -o /dev/null $URL/login | grep -i content-security-policy              # nonce 方式
+```
+
+`0f9f946`（2026-12-11）以降の変更は自動デプロイされていなかった時期がある。疑ったら
+`railway status --json` の `commitHash` と `git rev-parse --short main` を比べる。
+
 ## 起動
 ```
 node src/server.js   # http://localhost:8787/teacher /student
