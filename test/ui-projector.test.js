@@ -101,3 +101,13 @@ test('生成物のグリッドは見出しの折り返しと横スクロール�
   // 「いま:」ブロックは固定幅（文字数でパレットがずれない）
   assert.ok(/\.pen-now\{[^}]*flex:0 0 178px/.test(html), 'pen-now は固定幅');
 });
+
+test('フルーツ定員パネルは分子・分母が横一列（縦積みにしない）', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'teacher.html'), 'utf8');
+  // label.f は flex-direction:column なので、定員パネルは専用クラスで row を明示する
+  assert.ok(/label\.quota-item\{[^}]*flex-direction:row/.test(html), 'quota-item は row 指定であること');
+  assert.ok(html.includes('class="quota-item'), '定員パネルが quota-item を使っていること');
+  assert.ok(!/class="f" style="display:flex;align-items:center;gap:4px;/.test(html), 'label.f の column を inline で打ち消していないこと');
+});
