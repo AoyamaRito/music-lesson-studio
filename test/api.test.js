@@ -230,3 +230,16 @@ test('append-only 厳守: API経由の全コマンドはイベント追記のみ
   assert.deepEqual(JSON.parse(before), after.slice(0, JSON.parse(before).length));
 });
 // <<< /BLOCK section_replay
+
+test('振替候補: 授業の間が閉じられていても営業時間から3候補出る（フォールバック）', () => {
+  const store = tmpStore(); seed(store);
+  confirmed(store);
+  // 授業前後の枠を全部 closed にする（gapFill を潰す）
+  for (const t of ['14:00','14:30','15:00','15:30','16:00','17:00','17:30','18:00']) {
+    api.setSlotAvailability(store, { slotKey: `2025-06-10T${t}`, status: 'closed' }, { at: '2025-06-05T11:00:00+09:00' });
+  }
+  const sug = api.suggestChangeCandidates(store, { reservationId: 'r1' }, { at: '2025-06-05T12:00:00+09:00' });
+  assert.equal(sug.ok, true);
+  assert.equal(sug.candidates.length, 3, '3候補提示 (§4)');
+  assert.ok(sug.candidates.every((c) => !['2025-06-10'].some((d) => c.slotKey.startsWith(d)) || !c.gapFill));
+});

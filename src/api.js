@@ -589,6 +589,37 @@ function suggestChangeCandidates(store, p, { at } = {}) {
       });
     }
   }
+  // @why: 授業の間が埋まる時間だけだと、先生の既存授業が少ない/無い日に候補がゼロになり
+  //   「生徒が予約できないのに候補が出ない」（実証 [2026-12-13] 指摘）になる。
+  //   先生が ng/closed を明示していない限り、営業時間（平日 10:00-19:00 JST）は既定で開放
+  //   という運用に合わせ、足りない分は直近の営業時間枠で埋める（gapFill: false として区別）。
+  if (out.length < 3) {
+    const taken = new Set(Object.keys(booking.slots));
+    const step = 30 * 60 * 1000; // 30分刻み
+    const open0 = 10 * 3600e3, close = 19 * 3600e3; // JST 営業時間
+    let day = new Date(nowMs + 864e5);
+    for (let d = 0; d < 60 && out.length < 3; d++) {
+      const jst = new Date(day.getTime() + 9 * 3600e3);
+      const dow = jst.getUTCDay();
+      if (dow !== 0 && dow !== 6) { // 平日のみ
+        const base = Date.UTC(jst.getUTCFullYear(), jst.getUTCMonth(), jst.getUTCDate()) - 9 * 3600e3;
+        for (let t = base + open0; t < base + close && out.length < 3; t += step) {
+          if (t < nowMs) continue;
+          const isoStart = new Date(t + 9 * 3600e3).toISOString().slice(0, 19) + '+09:00';
+          const time = isoStart.slice(11, 16);
+          const slotKey = `${isoStart.slice(0, 10)}T${time}`;
+          if (taken.has(slotKey)) continue;                          // 既に確保済み
+          const avail = booking.slotAvailability[slotKey];
+          if (avail === 'ng' || avail === 'closed') continue;        // 講師が明示的に閉じた枠のみ除外
+          if (booking.studentNg[`${r.studentId}|${isoStart}`]) continue; // 生徒のNGは除外
+          const fruitRank = { melon: 1, orange: 2, grape: 3, pear: 4 }[avail] || 0;
+          if (out.some((c) => c.slotKey === slotKey)) continue;
+          out.push({ datetime: isoStart, gapFill: false, ticketExpiresAt: (booking.ticketList.find((x) => x.grantId === r.ticketGrantId) || {}).expiresAt || null, slotKey, fruitRank });
+        }
+      }
+      day = new Date(day.getTime() + 864e5);
+    }
+  }
   // 受講期限の近い順 → 日時順
   out.sort((a, b) => {
     const ax = a.ticketExpiresAt || '9999-12-31';
