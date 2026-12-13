@@ -170,6 +170,8 @@ function apiGetState() {
     // 固定枠MAP用（設計方針02）: 全予約（生徒名付き）と講師の枠状態
     reservations: allConfirmed.map((r) => ({ reservationId: r.reservationId, studentId: r.studentId, studentName: nameOf(r.studentId), datetime: r.datetime, minutes: r.minutes, status: r.status })),
     slotAvailability: state.booking.slotAvailability || {},
+    // フルーツ定員の消化状況（ぬりえUIの「2/2」表示用）
+    booking: { fruitQuota: state.booking.fruitQuota || {}, fruitUsage: state.booking.fruitUsage || {} },
     studentNg: Object.keys(state.booking.studentNg || {}).map((k) => { const [studentId, datetime] = k.split('|'); return { studentId, datetime }; }),
   };
 }

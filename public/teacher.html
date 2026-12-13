@@ -663,6 +663,20 @@ function renderSlotMap() {
       const d = String(r.datetime).slice(8, 10);
       (byDay[d] ||= []).push(r);
     }
+    // 枠状態（ぬりえの結果）を日別に集約（@why: カレンダーで塗り具合を見えるようにする）
+    const availByDay = {};
+    for (const [slotKey, st] of Object.entries(S.slotAvailability || {})) {
+      if (!slotKey.startsWith(slotmapMonth)) continue;
+      const d = slotKey.slice(8, 10);
+      (availByDay[d] ||= []).push({ time: slotKey.slice(11, 16), st });
+    }
+    // 定員の消化状況（used/limit）も月単位で見えるように
+    const quotaSummary = ['melon','orange','grape','pear'].map((f) => {
+      const k = Object.keys((S.booking && S.booking.fruitQuota) || {}).find((x) => x.startsWith(slotmapMonth + '|') && x.endsWith('|' + f));
+      if (!k) return null;
+      const u = (S.booking && S.booking.fruitUsage && S.booking.fruitUsage[k]) || 0;
+      return `${FRUIT_MARK[f]}${u}/${S.booking.fruitQuota[k]}`;
+    }).filter(Boolean).join('　');
     const todayKey = new Date().toLocaleString('sv', { timeZone: 'Asia/Tokyo' }).slice(0, 10);
     let html = '<table style="width:100%;border-collapse:collapse;font-size:12px;"><thead><tr>'
       + ['日','月','火','水','木','金','土'].map((w, i) => `<th style="padding:4px;color:${i===0?'var(--danger)':i===6?'#4a6fa5':'var(--ink-3)'};font-weight:600;">${w}</th>`).join('')
@@ -675,12 +689,17 @@ function renderSlotMap() {
       const cells = ls.length
         ? ls.map((r) => `<div style="font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${String(r.datetime).slice(11,16)} ${esc(r.studentName || r.studentId)}</div>`).join('')
         : '<div style="color:var(--ink-3);font-size:11px;">—</div>';
-      html += `<td style="border:1px solid var(--line);padding:4px;vertical-align:top;${isToday ? 'background:var(--accent-soft);font-weight:700;' : ''}"><div style="font-weight:${isToday ? '700' : '500'};">${day}${isToday ? '<span style="font-size:10px;"> 今日</span>' : ''}</div>${cells}</td>`;
+      // ぬりえの結果（設定済み枠のフルーツ絵文字。時刻付き・時刻順）
+      const av = (availByDay[dd] || []).sort((a, b) => a.time < b.time ? -1 : 1)
+        .map((x) => `<span style="font-size:11px;" title="${x.time} ${x.st}">${FRUIT_MARK[x.st]}</span>`).join('');
+      const avLine = av ? `<div style="margin-top:2px;">${av}</div>` : '';
+      html += `<td style="border:1px solid var(--line);padding:4px;vertical-align:top;${isToday ? 'background:var(--accent-soft);font-weight:700;' : ''}"><div style="font-weight:${isToday ? '700' : '500'};">${day}${isToday ? '<span style="font-size:10px;"> 今日</span>' : ''}</div>${cells}${avLine}</td>`;
       if ((lead + day) % 7 === 0 && day < dim) html += '</tr><tr>';
     }
     const tail = (lead + dim) % 7;
     if (tail) for (let i = tail; i < 7; i++) html += '<td style="border:1px solid var(--line);"></td>';
-    cal.innerHTML = html + '</tr></tbody></table>'
+    cal.innerHTML = (quotaSummary ? `<div style="padding:4px 0;font-size:13px;">${quotaSummary}</div>` : '')
+      + html + '</tr></tbody></table>'
       + (Object.keys(byDay).length ? '' : '<div class="muted" style="padding:6px 0;">この月の確定授業はまだありません</div>');
   }
 }
