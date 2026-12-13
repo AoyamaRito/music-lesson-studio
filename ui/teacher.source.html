@@ -282,7 +282,7 @@
       <hr style="border:none;border-top:1px solid var(--line);margin:10px 0;">
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
         <span style="font-weight:700;">フルーツの定員（月ごと）</span>
-        <span class="muted" style="font-size:12px;">例: 🍉 の枠が4つあっても定員2なら、2つ消化した残りは先生の時間として残ります</span>
+        <span class="muted" style="font-size:12px;">分母（枠数）は塗った枠から自動。分子（許可数）だけ入力します。例: 🍉枠が4つ（分母4）で許可2なら、2つ消化した残りは先生の時間として残ります</span>
       </div>
       <div id="quota-row" style="display:flex;gap:10px;flex-wrap:wrap;margin-top:6px;"></div>
     <h2>固定枠MAP（第1〜第4は固定枠・第5は振替用）</h2>
@@ -602,6 +602,19 @@ function fruitQuotaOf(month, fruit) {
   const used = auto + hand;
   return { limit, used, auto, hand, remaining: limit === null ? Infinity : Math.max(0, limit - used), exhausted: limit !== null && used >= limit };
 }
+// その月に「塗られている」フルーツ枠の数 = 分数の分母（自動）。
+// @why: [2026-12-13] ユーザー指摘「正直なはなし 分母は自動では」— 分母（何枠あるか）は
+//   先生が数字を打つものではなく、実際に塗った枠の数から自動で決まるべき。打つのは
+//   「今月はそのうち何枠まで受け入れるか」（分子＝許可数）だけにする。
+function paintedFruitCount(month, fruit) {
+  const sa = (S && S.slotAvailability) || {};
+  let n = 0;
+  for (const [k, v] of Object.entries(sa)) {
+    if (k.startsWith(month + '|') || k.slice(0, 7) !== month) continue;
+    if (v === fruit) n++;
+  }
+  return n;
+}
 function isFruitExhausted(slotKey, status) {
   if (!FRUITS.includes(status)) return false;
   return fruitQuotaOf(slotKey.slice(0, 7), status).exhausted;
@@ -658,11 +671,15 @@ function renderSlotMap() {
       // @why: [2026-12-13] ユーザー指摘「フルーツの分母分子が縦に並んでいるのがまずい」。
       //   共通の label.f が flex-direction:column なので、分子/分母/自動表示が縦積みになっていた。
       //   専用クラス .quota-item で横並びを明示する（label.f は触らない：他の入力欄の体裁を保つ）。
+      const painted = paintedFruitCount(slotmapMonth, f);
+      const over = lim !== '' && Number(lim) > painted;
       return `<label class="quota-item${exhausted ? ' exhausted' : ''}">${FRUIT_MARK[f]} `
-        + `<input type="number" min="0" value="${q.hand}" data-fruit-num="${f}" aria-label="${f} の手動消化数（分子）" title="分子: 手動の消化数（電話受付・外部サイトなど）" style="width:46px;">`
-        + `<span style="font-size:13px;${exhausted ? 'color:var(--danger);font-weight:700;' : ''}">/</span>`
-        + `<input type="number" min="0" value="${lim}" data-fruit="${f}" aria-label="${f} の今月の定員（分母）" title="分母: 今月の上限（空欄=無制限）" style="width:52px;" placeholder="無制限">`
-        + `<span class="muted" style="font-size:11px;${exhausted ? 'color:var(--danger);font-weight:700;' : ''}">（自動 ${q.auto}${exhausted ? '・満' : ''}）</span></label>`;
+        + `<input type="number" min="0" value="${lim}" data-fruit="${f}" aria-label="${f} の今月の許可数（分子）" title="分子: 今月このフルーツ枠を何枠まで受け入れるか（空欄=無制限）" style="width:52px;" placeholder="無制限">`
+        + `<span style="font-size:13px;">/</span>`
+        + `<span style="font-size:13px;font-weight:700;" title="分母: その月に塗った ${PEN_SHORT[f]} 枠の数（自動）">${painted}枠</span>`
+        + `<span class="muted" style="font-size:11px;${exhausted ? 'color:var(--danger);font-weight:700;' : ''}">（消化 ${q.used}${exhausted ? '・満' : ''}）</span>`
+        + (over ? `<span style="font-size:11px;color:var(--danger);">枠数より多い許可</span>` : '')
+        + `</label>`;
     }).join('') + '<button class="btn quiet" id="quota-save">定員を保存</button>';
     $('#quota-save').addEventListener('click', async () => {
       let n = 0, err = 0;
@@ -671,12 +688,6 @@ function renderSlotMap() {
         const v = inp.value.trim();
         try { await api('/api/teacher/fruit-quota', { month: slotmapMonth, fruit: f, limit: v === '' ? null : Number(v) }); n++; }
         catch (e) { err++; toast('定員保存失敗: ' + e.message); }
-      }
-      for (const inp of $$('#quota-row input[data-fruit-num]')) {
-        const f = inp.dataset.fruitNum;
-        const v = inp.value.trim();
-        try { await api('/api/teacher/fruit-usage', { month: slotmapMonth, fruit: f, manual: v === '' ? 0 : Number(v) }); n++; }
-        catch (e) { err++; toast('分子の保存失敗: ' + e.message); }
       }
       $('#bulk-result').textContent = `${n}件を保存しました${err ? `（失敗 ${err} 件）` : ''}`;
       refresh();
@@ -744,6 +755,8 @@ $('#week-today').addEventListener('click', () => { weekStartMs = mondayOf(Date.n
 //   まとめて塗り・消しゴム・元に戻す（Ctrl+Z）という、ペイントソフトの操作感にする。
 let activeTool = 'pen';   // 'pen' | 'bucket' | 'eraser'
 let activePen = 'open';
+// 短い表記（固定幅ブロック・定員パネルの分母説明で共用）
+const PEN_SHORT = { open:'無条件OK', melon:'スイカ', orange:'オレンジ', grape:'ブドウ', pear:'ナシ', closed:'未開放', ng:'絶対無理' };
 const PEN_LABEL = { open:'無条件OK', melon:'スイカ（避けたい・グループ1）', orange:'オレンジ（グループ2）', grape:'ブドウ（グループ3）', pear:'ナシ（グループ4）', closed:'未開放', ng:'絶対無理' };
 const TOOL_LABEL = { pen: 'ペン', bucket: 'バケツ（同じ色の連続領域を塗る）', eraser: '消しゴム（🟢に戻す）' };
 
@@ -766,7 +779,6 @@ function renderPenPalette() {
   // @why: [2026-12-13] ユーザー指摘「現在のペン種類の幅が変わるのがかなりうざい」。
   //   表示ブロックの幅が文字数で変わると、右隣のペン・道具ボタンが横にずれて押し間違える。
   //   名前は短い表記にし、ブロックは固定幅（.pen-now の width）にして、長文は省略表示にする。
-  const PEN_SHORT = { open:'無条件OK', melon:'スイカ', orange:'オレンジ', grape:'ブドウ', pear:'ナシ', closed:'未開放', ng:'絶対無理' };
   const NOW = {
     pen: () => ({ mark: FRUIT_MARK[activePen], name: PEN_SHORT[activePen], hint: 'ドラッグで塗る' }),
     bucket: () => ({ mark: '🪣', name: 'バケツ', hint: '同じ色の範囲を塗る' }),

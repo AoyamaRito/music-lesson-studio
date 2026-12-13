@@ -111,3 +111,18 @@ test('フルーツ定員パネルは分子・分母が横一列（縦積みに�
   assert.ok(html.includes('class="quota-item'), '定員パネルが quota-item を使っていること');
   assert.ok(!/class="f" style="display:flex;align-items:center;gap:4px;/.test(html), 'label.f の column を inline で打ち消していないこと');
 });
+
+test('フルーツ定員パネルは分母（枠数）が自動・分子（許可数）だけ入力', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'teacher.html'), 'utf8');
+  // 分母は塗った枠数から自動算出（手入力欄ではない）
+  assert.ok(html.includes('paintedFruitCount'), '分母の自動算出関数があること');
+  assert.ok(/\$\{painted\}枠/.test(html), '分母は「N枠」として表示されること');
+  // 分母の手入力欄（data-fruit が付いた「分母」ラベル）は無い
+  assert.ok(!/data-fruit="\$\{f\}"[^>]*aria-label="[^"]*分母/.test(html), '分母の手入力欄が残っていないこと');
+  // 分子（許可数）は入力できる
+  assert.ok(/data-fruit="\$\{f\}"[^>]*aria-label="[^"]*許可数（分子）/.test(html), '分子の入力欄があること');
+  // 枠数より多い許可は警告する
+  assert.ok(html.includes('枠数より多い許可'), '過剰許可の警告表示があること');
+});
