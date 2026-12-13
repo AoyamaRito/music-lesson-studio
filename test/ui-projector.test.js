@@ -136,3 +136,20 @@ test('定員の数字入力は幅が広く、右のスピナーに数字が隠�
   assert.ok(/label\.quota-item input\.quota-num:focus\{[^}]*scroll-margin-top/.test(html), 'フォーカス時に固定ナビへ隠れない');
   assert.ok(html.includes('class="quota-num"'), '入力欄に quota-num クラスが付いている');
 });
+
+test('固定枠MAPは生徒を選んで決めるUIで、フルーツ（パレット）を含まない', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const src = fs.readFileSync(path.join(__dirname, '..', 'ui', 'teacher.source.html'), 'utf8');
+  const tab = src.slice(src.indexOf('id="tab-slotmap"'), src.indexOf('id="week-cal"'));
+  // 固定枠MAPの上にフルーツのパレットを置かない（週カレンダー用の palette-week は可）
+  assert.ok(!tab.includes('id="pen-palette"'), '固定枠MAPにパレットを置かないこと');
+  assert.ok(!/id="tab-slotmap"[\s\S]*?pen-palette-bar[\s\S]*?id="slotmap-table"/.test(src), '固定枠MAPの表より前にパレットを置かないこと');
+  // 生徒を選ぶ導線がある
+  assert.ok(tab.includes('id="fixed-student"'), '生徒選択があること');
+  // 決定/取消のAPIを使う
+  assert.ok(src.includes('/api/teacher/fixed-slot'), '固定枠の決定APIを呼ぶこと');
+  assert.ok(src.includes('/api/teacher/fixed-slot-release'), '固定枠の取消APIを呼ぶこと');
+  // セルは空き（＋）と決定済みで描き分ける
+  assert.ok(src.includes('empty-slot') && src.includes('fixed-slot'), 'セルの種類を描き分けること');
+});

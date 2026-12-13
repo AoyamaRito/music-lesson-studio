@@ -308,3 +308,27 @@ test('フルーツの分子（手動消化）を入力でき、上限判定に�
   api.setFruitManualUsage(store, { month: '2025-06', fruit: 'melon', manual: 0 }, { at: atx });
   assert.equal(api.usedOfFruit(api.buildView(store).booking, '2025-06', 'melon'), 0);
 });
+
+test('固定枠は生徒を選んで決定でき、二重決定・同日二重は拒否、取消で空きに戻る', () => {
+  const store = tmpStore(); seed(store);
+  const atx = '2025-06-05T10:00:00+09:00';
+  const r = api.assignFixedSlot(store, { studentId: 's1', date: '2025-06-11', time: '16:00' }, { at: atx });
+  let b = api.buildView(store).booking;
+  assert.equal(b.fixedAssignments['2025-06-11T16:00'].studentId, 's1');
+  // 冪等（同じ決定の再送）
+  assert.equal(api.assignFixedSlot(store, { studentId: 's1', date: '2025-06-11', time: '16:00' }, { at: atx }).idempotent, true);
+  // 別の生徒による同じ枠 → 拒否
+  assert.throws(() => api.assignFixedSlot(store, { studentId: 's2', date: '2025-06-11', time: '16:00' }, { at: atx }),
+    (e) => e.code === 'SLOT_CONFLICT');
+  // 同じ生徒が同じ日に別時刻 → 拒否（誤操作防止）
+  assert.throws(() => api.assignFixedSlot(store, { studentId: 's1', date: '2025-06-11', time: '17:00' }, { at: atx }),
+    (e) => e.code === 'DUPLICATE');
+  // 取消 → 空きに戻る
+  api.releaseFixedSlot(store, { studentId: 's1', date: '2025-06-11', time: '16:00' }, { at: atx });
+  b = api.buildView(store).booking;
+  assert.equal(b.fixedAssignments['2025-06-11T16:00'], undefined);
+  assert.equal(api.releaseFixedSlot(store, { studentId: 's1', date: '2025-06-11', time: '16:00' }, { at: atx }).idempotent, true);
+  // 取消後は同じ枠に別の生徒を入れられる
+  api.assignFixedSlot(store, { studentId: 's2', date: '2025-06-11', time: '16:00' }, { at: atx });
+  assert.equal(api.buildView(store).booking.fixedAssignments['2025-06-11T16:00'].studentId, 's2');
+});

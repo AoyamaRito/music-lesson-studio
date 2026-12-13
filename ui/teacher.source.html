@@ -280,15 +280,14 @@
       <p class="muted" style="margin-top:6px;">例: 「火曜 14:00〜19:00 を開く」→ 該当の全セルが 🟢 になります。セルを個別にクリックしても切り替えられます。</p>
       <div id="bulk-result" class="muted" style="margin-top:4px;"></div>
       <hr style="border:none;border-top:1px solid var(--line);margin:10px 0;">
-      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-        <span style="font-weight:700;">フルーツの定員（月ごと）</span>
-        <span class="muted" style="font-size:12px;">分母（枠数）は塗った枠から自動。分子（許可数）だけ入力します。例: 🍉枠が4つ（分母4）で許可2なら、2つ消化した残りは先生の時間として残ります</span>
-      </div>
-      <div id="quota-row" style="display:flex;gap:10px;flex-wrap:wrap;margin-top:6px;"></div>
-    <h2>固定枠MAP（第1〜第4は固定枠・第5は振替用）</h2>
-    <p class="muted">ペンを選んでセルをクリック（またはドラッグ）で塗りつぶします。予約済みの枠は保護されます。</p>
-    <div id="pen-palette" class="pen-palette-bar" role="toolbar" aria-label="ペン選択"></div>
-    <p class="muted">フルーツは優先度ではなく「グループと定員」です: 同じフルーツが同じグループ。「空き希望 🍇x2」は「🍇グループの枠にあと2人入れられる」の意味（仕様 §2）。フルーツ枠も通常どおり予約を受けます。他の生徒名は生徒画面に映りません。</p>
+    <h2>固定枠を決める（生徒を選んでから）</h2>
+    <p class="muted">① 生徒を選ぶ → ② セルをクリックで、その生徒の固定枠が決まります（連続で決められます）。決定済みのセルをもう一度押すと取り消しです。予約済みの枠は保護されます。</p>
+    <div class="btn-row" style="margin:10px 0;align-items:center;">
+      <label class="f" style="min-width:200px;">① 生徒
+        <select id="fixed-student"></select>
+      </label>
+      <span id="fixed-student-hint" class="muted" style="font-size:12px;align-self:center;"></span>
+    </div>
     <div class="btn-row" style="margin:10px 0;">
       <button class="btn quiet" id="slotmap-prev">← 前の月</button>
       <span id="slotmap-month" style="font-weight:700;align-self:center;"></span>
@@ -301,8 +300,13 @@
       <table id="slotmap-table" class="grid-fixed"></table>
     </div>
     <h2>週カレンダー（月曜はじまり・縦は時間軸）</h2>
-    <p class="muted">ペンで塗れます（予約済みの枠は保護）。上から下へ時間が進みます。</p>
+    <p class="muted">ペンで塗れます（予約済みの枠は保護）。上から下へ時間が進みます。フルーツは先生のプライベート確保枠（グループ＋定員）です。</p>
     <div id="pen-palette-week" class="pen-palette-bar" role="toolbar" aria-label="ペン選択（週カレンダー）"></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px;">
+      <span style="font-weight:700;">フルーツの定員（月ごと）</span>
+      <span class="muted" style="font-size:12px;">分母（枠数）は塗った枠から自動。分子（許可数）だけ入力します</span>
+    </div>
+    <div id="quota-row" style="display:flex;gap:10px;flex-wrap:wrap;margin-top:6px;"></div>
     <div class="btn-row" style="margin:10px 0;">
       <button class="btn quiet" id="week-prev">← 前の週</button>
       <span id="week-label" style="font-weight:700;align-self:center;"></span>
@@ -620,6 +624,11 @@ function isFruitExhausted(slotKey, status) {
   return fruitQuotaOf(slotKey.slice(0, 7), status).exhausted;
 }
 
+function studentNameOf(id) {
+  const st = ((S && S.students) || []).find((x) => x.studentId === id);
+  return st ? st.name : id;
+}
+
 function slotStatusOf(slotKey) {
   // 未設定の枠は講師側では 🟢（無条件OK・既定）として扱う（API側も unset は候補に含める）
   return (S.slotAvailability && S.slotAvailability[slotKey]) || 'open';
@@ -630,11 +639,15 @@ function reservedOf(slotKey) {
 
 function renderSlotMap() {
   const t = $('#slotmap-table'); if (!t) return;
-  renderPenPalette();
+  renderFixedStudentPicker();
   $('#slotmap-month').textContent = `${slotmapMonth.replace('-', '/')}（${WD_NAMES[slotmapWeekday]}曜）`;
   let html = '<colgroup><col class="c-time">' + '<col span="5"></colgroup><thead><tr><th>時刻</th>' + [1,2,3,4,5].map((n) =>
     { const d = nthDate(slotmapMonth, slotmapWeekday, n);
       return `<th>${n===5?'⑤振替':'第'+n}${d ? `<br><span style="font-weight:400;font-size:10px;">${d.slice(5).replace('-','/')}</span>` : '<br><span style="font-weight:400;font-size:10px;">なし</span>'}</th>`; }).join('') + '</tr></thead><tbody>';
+  // @why: [2026-12-13] ユーザー指示「固定枠だが、生徒を選んでからビシバシと決めるほうがわかりいい」
+  //   「ここにフルーツとかはいらんとおもうぜ」。このタブは『誰の枠か』を決める場所にし、
+  //   フルーツ（避けたい枠）は週カレンダー側の仕事にした。セルは 空き／決定済み／予約済み の3種だけ。
+  const fixed = (S && S.booking && S.booking.fixedAssignments) || {};
   for (const time of SLOT_TIMES) {
     html += `<tr><td>${time}</td>`;
     for (let n = 1; n <= 5; n++) {
@@ -642,14 +655,14 @@ function renderSlotMap() {
       if (!date) { html += '<td class="muted">—</td>'; continue; }
       const slotKey = `${date}T${time}`;
       const res = reservedOf(slotKey);
-      // @why: [2026-12-13] ユーザー指摘「グリッドが文字列の長さで大きさ変わるのいらつくから固定にして」。
-      //   生徒名の長さで列幅が動くと、塗る位置がずれて誤操作の原因になる。名前は省略記号で切り、
-      //   全文は title（長押し/ホバー）で読めるようにする。
+      const asg = fixed[slotKey];
+      // 生徒名の長さで列幅が動かないよう省略表示（全文は title）。
       if (res) { html += `<td data-slot="${slotKey}" class="reserved" title="${esc(res.studentName || res.studentId)}" style="background:var(--accent-soft);font-weight:600;">${esc(res.studentName || res.studentId)}</td>`; }
-      else {
-        const st = slotStatusOf(slotKey);
-        const out = isFruitExhausted(slotKey, st);
-        html += `<td data-slot="${slotKey}" class="${out ? 'quota-out' : ''}" title="${slotKey} ${st}${out ? '（今月の定員に達しました）' : ''}" style="text-align:center;cursor:pointer;font-size:18px;" role="button" tabindex="0" aria-label="${slotKey} ${st}${out ? ' 定員到達' : ''}">${FRUIT_MARK[st]}</td>`;
+      else if (asg) {
+        const nm = studentNameOf(asg.studentId);
+        html += `<td data-slot="${slotKey}" data-assigned="${asg.studentId}" class="fixed-slot" title="${slotKey} ${nm}（クリックで取り消し）" role="button" tabindex="0" aria-label="${slotKey} ${nm} 固定枠">${esc(nm)}</td>`;
+      } else {
+        html += `<td data-slot="${slotKey}" class="empty-slot" title="${slotKey} 空き（生徒を選んでクリック）" role="button" tabindex="0" aria-label="${slotKey} 空き">＋</td>`;
       }
     }
     html += '</tr>';
@@ -706,7 +719,8 @@ function renderSlotMap() {
       }
     });
   }
-  // 週カレンダー（月曜はじまり・縦は時間軸・塗れる）を描画
+  // 週カレンダー（月曜はじまり・縦は時間軸・塗れる）を描画（パレットはこちらだけ）
+  renderPenPalette();
   renderWeekCal();
 }
 
@@ -918,8 +932,48 @@ document.addEventListener('keydown', (e) => {
   else if (/^[1-7]$/.test(k)) { activePen = FRUIT_CYCLE[Number(k) - 1]; activeTool = 'pen'; renderPenPalette(); }
 });
 
-// ポインタで塗る（固定枠MAPと週カレンダーの両方。マウスも指も同じ経路）
-for (const gridId of ['slotmap-table', 'week-cal']) {
+// ---- 固定枠MAP: 生徒を選んで決める（塗りではなく決定） ----
+// @why: [2026-12-13] ユーザー指示「固定枠だが、生徒を選んでからビシバシときめるほうがわかりいい」
+//   「ここにフルーツとかはいらんとおもうぜ」。このタブは『誰の枠か』を決める場所にし、
+//   フルーツの塗りは週カレンダー側だけに残す。
+let fixedStudentId = '';
+function renderFixedStudentPicker() {
+  const sel = $('#fixed-student'); if (!sel) return;
+  const students = (S && S.students) || [];
+  sel.innerHTML = ['<option value="">（生徒を選ぶ）</option>']
+    .concat(students.map((x) => `<option value="${x.studentId}"${x.studentId === fixedStudentId ? ' selected' : ''}>${esc(x.name)}</option>`)).join('');
+  const hint = $('#fixed-student-hint');
+  if (hint) hint.textContent = fixedStudentId ? `${studentNameOf(fixedStudentId)} の枠を、セルをクリックで決めていけます` : 'まず生徒を選んでください';
+}
+const fsSel = $('#fixed-student');
+if (fsSel) fsSel.addEventListener('change', (e) => { fixedStudentId = e.target.value; renderFixedStudentPicker(); });
+function fixedOfCell(slotKey) { return ((S && S.booking && S.booking.fixedAssignments) || {})[slotKey]; }
+
+async function decideFixedSlot(slotKey) {
+  const [date, time] = slotKey.split('T');
+  const had = fixedOfCell(slotKey);
+  if (had) {
+    if (!confirm(`${studentNameOf(had.studentId)} の ${slotKey} の固定枠を取り消します。よろしいですか？`)) return;
+    try {
+      await api('/api/teacher/fixed-slot-release', { studentId: had.studentId, date, time });
+      delete (S.booking.fixedAssignments || {})[slotKey];
+      toast('固定枠を取り消しました');
+      refresh();
+    } catch (err) { toast('取り消しできません: ' + err.message); refresh(); }
+    return;
+  }
+  if (!fixedStudentId) { toast('先に生徒を選んでください'); return; }
+  try {
+    await api('/api/teacher/fixed-slot', { studentId: fixedStudentId, date, time, minutes: 60 });
+    S.booking = S.booking || {}; S.booking.fixedAssignments = S.booking.fixedAssignments || {};
+    S.booking.fixedAssignments[slotKey] = { studentId: fixedStudentId, date, time, minutes: 60 };
+    toast(`${studentNameOf(fixedStudentId)} の枠を ${slotKey} に決めました`);
+    refresh();
+  } catch (err) { toast('決められません: ' + err.message); refresh(); }
+}
+
+// 週カレンダーだけフルーツで塗る（マウスも指も同じ経路）
+for (const gridId of ['week-cal']) {
   const grid = $('#' + gridId); if (!grid) continue;
   let painting = false;
   const cellAt = (ev) => { const el = document.elementFromPoint(ev.clientX, ev.clientY); return el && el.closest ? el.closest('td[data-slot]') : null; };
@@ -946,6 +1000,38 @@ for (const gridId of ['slotmap-table', 'week-cal']) {
   grid.addEventListener('pointerleave', end);
   grid.addEventListener('contextmenu', (ev) => { if (ev.target.closest('td[data-slot]')) ev.preventDefault(); });
 }
+// 固定枠MAP: 押して連続決定（ドラッグでビシバシ決める）
+{
+  const grid = $('#slotmap-table');
+  if (grid) {
+    let deciding = false;
+    const decided = new Set();
+    grid.addEventListener('pointerdown', (ev) => {
+      const cell = ev.target.closest('td[data-slot]');
+      if (!cell || cell.classList.contains('reserved')) return;
+      if (ev.button === 2) return;
+      ev.preventDefault();
+      // 決定済みセルはクリックのみ（取り消し）
+      if (fixedOfCell(cell.dataset.slot) || !fixedStudentId) { decideFixedSlot(cell.dataset.slot); return; }
+      deciding = true; decided.clear(); decided.add(cell.dataset.slot);
+      decideFixedSlot(cell.dataset.slot);
+    });
+    grid.addEventListener('pointermove', (ev) => {
+      if (!deciding) return;
+      const el = document.elementFromPoint(ev.clientX, ev.clientY);
+      const cell = el && el.closest ? el.closest('td[data-slot]') : null;
+      if (!cell || cell.classList.contains('reserved')) return;
+      if (decided.has(cell.dataset.slot) || fixedOfCell(cell.dataset.slot)) return;
+      decided.add(cell.dataset.slot);
+      decideFixedSlot(cell.dataset.slot);
+    });
+    const end = () => { deciding = false; };
+    grid.addEventListener('pointerup', end);
+    grid.addEventListener('pointercancel', end);
+    grid.addEventListener('contextmenu', (ev) => { if (ev.target.closest('td[data-slot]')) ev.preventDefault(); });
+  }
+}
+
 // タッチでもなぞれる（スクロール衝突を避けるため塗れるセル上では touch-action: none）
 const paintStyle = document.createElement('style');
 paintStyle.textContent = 'td[data-slot]{touch-action:none;user-select:none;cursor:crosshair;}\n'
@@ -955,6 +1041,12 @@ paintStyle.textContent = 'td[data-slot]{touch-action:none;user-select:none;curso
   //   崩れて見える（実測: 幅45pxに対し内容69px）。見出しは折り返しを許し、データ行(td)だけ省略する。
   + 'table.grid-fixed th{height:auto;padding:2px 3px;box-sizing:border-box;vertical-align:middle;'
   + 'font-size:11px;line-height:1.15;white-space:normal;word-break:break-word;}\n'
+  // 固定枠MAPのセル: 空き（＋）／決定済み（生徒名）／予約済み の3種を見分けられるように
+  + 'table.grid-fixed td.empty-slot{color:var(--ink-3);text-align:center;cursor:pointer;}\n'
+  + 'table.grid-fixed td.empty-slot:hover{background:var(--accent-soft);}\n'
+  + 'table.grid-fixed td.fixed-slot{text-align:center;font-weight:600;cursor:pointer;'
+  + 'background:rgba(60,120,220,.16);}\n'
+  + 'table.grid-fixed td.fixed-slot:hover{background:rgba(200,0,0,.10);}\n'
   + 'table.grid-fixed td{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;'
   + 'height:34px;padding:2px 4px;box-sizing:border-box;vertical-align:middle;}\n'
   // 狭い画面では列を潰さず、横スクロールで使えるようにする（潰すと塗れない）

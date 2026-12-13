@@ -75,6 +75,10 @@ const EVENT_TYPES = {
   CLOSURE_REGISTERED: 'CLOSURE_REGISTERED',                 // 休業日登録
   CLOSURE_HANDLED: 'CLOSURE_HANDLED',                       // 休業影響分の選択一括処理
   SLOT_GENERATED: 'SLOT_GENERATED',                         // 固定枠生成（冪等キー付き）
+  // @why: [2026-12-13] ユーザー指示「固定枠だが、生徒を選んでからビシバシと決めるほうがわかりいい」。
+  //   先生が生徒を選んで枠を決める運用を第一級に扱うため、決定の取り消し（枠を空きに戻す）を
+  //   イベントとして持つ。決定＝SLOT_GENERATED、取消＝SLOT_RELEASED（履歴は消さず打ち消す）。
+  SLOT_RELEASED: 'SLOT_RELEASED',                           // 固定枠の取り消し（枠を空きに戻す）
   // --- 固定枠MAP・振替候補（設計方針02・03） ---
   SLOT_AVAILABILITY_SET: 'SLOT_AVAILABILITY_SET',           // 講師の枠状態（open=受入可 / closed=未開放・空き / ng=NG）
   STUDENT_NG_SET: 'STUDENT_NG_SET',                         // 生徒のNG（自分の都合の悪い日時。振替候補から外す目印）
@@ -138,6 +142,7 @@ const REQUIRED_PAYLOAD = {
   [EVENT_TYPES.CLOSURE_REGISTERED]: { closureId: 'string', date: 'string' },
   [EVENT_TYPES.CLOSURE_HANDLED]:    { closureId: 'string', reservationId: 'string', makeUpReservationId: 'string' },
   [EVENT_TYPES.SLOT_GENERATED]: { studentId: 'string', date: 'string', time: 'string', monthNth: 'number' },
+  [EVENT_TYPES.SLOT_RELEASED]: { studentId: 'string', date: 'string', time: 'string' },
   [EVENT_TYPES.SLOT_AVAILABILITY_SET]: { status: 'string' }, // slotKey（date|time）は payload
   [EVENT_TYPES.STUDENT_NG_SET]: { studentId: 'string', datetime: 'string' },
   [EVENT_TYPES.STUDENT_NG_CLEARED]: { studentId: 'string', datetime: 'string' },

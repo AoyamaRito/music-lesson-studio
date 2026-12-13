@@ -592,6 +592,52 @@ function setSlotAvailability(store, p, { at, actor } = {}) {
 }
 
 /**
+ * 固定枠を「生徒を選んで決める」（設計方針02 の運用を第一級に）。
+ * @why: [2026-12-13] ユーザー指示「固定枠だが、生徒を選んでからビシバシと決めるほうがわかりいい」。
+ *   従来は枠に色を塗る（可用性の塗り絵）だけで、誰の枠かを決める操作が無かった。
+ *   ここでは1セル＝1生徒の固定枠として確定し、二重決定・同日二重は拒否する。
+ * @param p { studentId, date: 'YYYY-MM-DD', time: 'HH:MM', minutes?: 60|120, monthNth?: number }
+ */
+function assignFixedSlot(store, p, { at, actor } = {}) {
+  reqStr(p, 'studentId', '生徒ID');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(p.date || '')) throw new ApiError('INVALID_INPUT', "date は 'YYYY-MM-DD' 形式であること");
+  if (!/^\d{2}:\d{2}$/.test(p.time || '')) throw new ApiError('INVALID_INPUT', "time は 'HH:MM' 形式であること");
+  const minutes = p.minutes === undefined ? 60 : p.minutes;
+  if (minutes !== 60 && minutes !== 120) throw new ApiError('INVALID_INPUT', 'minutes は 60 または 120');
+  const { booking } = buildView(store);
+  const slotKey = `${p.date}T${p.time}`;
+  // 予約が入っている枠は動かせない（保護）
+  if (booking.slots[slotKey]) throw new ApiError('SLOT_CONFLICT', 'この枠は予約済みです');
+  const cur = booking.fixedAssignments[slotKey];
+  if (cur && cur.studentId !== p.studentId) {
+    throw new ApiError('SLOT_CONFLICT', `この枠は既に別の生徒（${cur.studentId}）の固定枠です`);
+  }
+  // 同じ生徒が同じ日に2コマ持つのは誤操作の可能性が高い（仕様: 1人1日1コマ）
+  const sameDay = Object.entries(booking.fixedAssignments)
+    .find(([k, v]) => k.slice(0, 10) === p.date && v.studentId === p.studentId && k !== slotKey);
+  if (sameDay) throw new ApiError('DUPLICATE', `この生徒は同日 ${sameDay[1].time} に既に固定枠があります`);
+  if (cur && cur.studentId === p.studentId) return { ok: true, idempotent: true, events: [], slotKey };
+  return commit(store, draft(EVENT_TYPES.SLOT_GENERATED, {
+    studentId: p.studentId, date: p.date, time: p.time, monthNth: p.monthNth || 0, minutes,
+  }, { at, actor: actor || 'teacher', reason: '固定枠を決定', key: `fixed:${p.studentId}|${p.date}|${p.time}` }));
+}
+
+/** 固定枠の決定を取り消す（枠を空きに戻す。履歴は残す） */
+function releaseFixedSlot(store, p, { at, actor } = {}) {
+  reqStr(p, 'studentId', '生徒ID');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(p.date || '')) throw new ApiError('INVALID_INPUT', "date は 'YYYY-MM-DD' 形式であること");
+  if (!/^\d{2}:\d{2}$/.test(p.time || '')) throw new ApiError('INVALID_INPUT', "time は 'HH:MM' 形式であること");
+  const { booking } = buildView(store);
+  const slotKey = `${p.date}T${p.time}`;
+  const cur = booking.fixedAssignments[slotKey];
+  if (!cur) return { ok: true, idempotent: true, events: [] };
+  if (cur.studentId !== p.studentId) throw new ApiError('INVALID_INPUT', `この枠の固定枠は別の生徒（${cur.studentId}）です`);
+  return commit(store, draft(EVENT_TYPES.SLOT_RELEASED, {
+    studentId: p.studentId, date: p.date, time: p.time,
+  }, { at, actor: actor || 'teacher', reason: '固定枠の取り消し', key: `fixed-release:${p.studentId}|${p.date}|${p.time}:${store.allEvents().length}` }));
+}
+
+/**
  * 振替候補の提案（設計方針03）。
  * - 先生の授業がある日の「授業に隣接・重なる開始時刻」を候補にする（授業の間が埋まる時間から案内）。
  * - 双方NGを除外: 講師の枠状態が ng/closed の枠、生徒自身のNGを除外。
@@ -730,6 +776,7 @@ module.exports = {
   setStudentNg, clearStudentNg, suggestChangeCandidates,
   // 先生
   approveSubmission, confirmReservation, confirmChange, dailyExecuteAll, recordPayment, issueReceipt,
+  assignFixedSlot, releaseFixedSlot,
   setSlotAvailability,
 };
 // <<< /BLOCK footer

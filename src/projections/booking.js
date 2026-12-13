@@ -100,6 +100,7 @@ function projectBooking(events) {
     slots: {},           // slotKey -> reservationId（確保中のみ）
     tickets: new Map(),  // grantId -> { grantId, studentId, minutes, expiresAt, originalExpiresAt, noRecarry, carryoverCount, state, seq }
     generatedSlots: {},  // slotKey -> 1（固定枠生成の冪等集合）
+    fixedAssignments: {}, // 'YYYY-MM-DDTHH:MM' -> { studentId, date, time, minutes, monthNth }（先生が決めた固定枠）
     touchedSlots: {},    // 取消・振替等で手が付いた枠（再生成の復活防止）
     closures: {},        // closureId -> { date, affected:[reservationId], handled:[reservationId] }
     slotAvailability: {}, // slotKey('YYYY-MM-DDTHH:MM') -> 'open'(受入可) | 'closed'(未開放・空き) | 'ng'(講師OK) | フルーツ(グループ)
@@ -328,6 +329,17 @@ function projectBooking(events) {
         if (state.generatedSlots[key]) break;   // 再実行で二重生成なし（冪等）
         if (state.touchedSlots[`${p.date}T${p.time}`]) break; // 取消済み枠は復活しない
         state.generatedSlots[key] = 1;
+        // 先生が「この生徒の固定枠」として決めた枠（画面表示と重複判定に使う）
+        state.fixedAssignments[`${p.date}T${p.time}`] = {
+          studentId: p.studentId, date: p.date, time: p.time,
+          minutes: p.minutes || 60, monthNth: p.monthNth || 0,
+        };
+        break;
+      }
+      case EVENT_TYPES.SLOT_RELEASED: {
+        // 決定の取り消し（枠を空きに戻す）。履歴は残し、状態だけ打ち消す。
+        state.fixedAssignments[`${p.date}T${p.time}`] && delete state.fixedAssignments[`${p.date}T${p.time}`];
+        delete state.generatedSlots[`${p.studentId}|${p.date}|${p.time}`];
         break;
       }
 

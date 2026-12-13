@@ -49,7 +49,7 @@ export function chooseTicket(tickets, { studentId, minutes, lessonDate, explicit
 export function projectReservations(events) {
   const state = {
     submissions: {}, reservations: {}, slots: {}, closures: {},
-    generatedSlots: {}, touchedSlots: {}, conflicts: [], notifications: [], seq: 0,
+    generatedSlots: {}, fixedAssignments: {}, touchedSlots: {}, conflicts: [], notifications: [], seq: 0,
     fruitQuota: {}, fruitUsage: {}, fruitManual: {},
   };
   const tickets = new Map();
@@ -238,11 +238,21 @@ export function projectReservations(events) {
         state.notifications.push({ kind: 'closure_cancel_notice', closureId: p.closureId, reservationId: r.reservationId });
         break;
       }
+      case 'SLOT_RELEASED': {
+        // 固定枠の決定を取り消す（正系投影と等価）
+        if (state.fixedAssignments[`${p.date}T${p.time}`]) delete state.fixedAssignments[`${p.date}T${p.time}`];
+        delete state.generatedSlots[`${p.studentId}|${p.date}|${p.time}`];
+        break;
+      }
       case 'SLOT_GENERATED': {
         const key = `${p.studentId}|${p.date}|${p.time}`;
         if (state.generatedSlots[key]) break;
         if (state.touchedSlots[`${p.date}T${p.time}`]) break;
         state.generatedSlots[key] = 1;
+        state.fixedAssignments[`${p.date}T${p.time}`] = {
+          studentId: p.studentId, date: p.date, time: p.time,
+          minutes: p.minutes || 60, monthNth: p.monthNth || 0,
+        };
         break;
       }
       // --- 繰越（§4.2）: 券状態は予約投影の1パス内でも追う（繰越後の選択に効くため） ---

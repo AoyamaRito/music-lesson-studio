@@ -171,7 +171,7 @@ function apiGetState() {
     reservations: allConfirmed.map((r) => ({ reservationId: r.reservationId, studentId: r.studentId, studentName: nameOf(r.studentId), datetime: r.datetime, minutes: r.minutes, status: r.status })),
     slotAvailability: state.booking.slotAvailability || {},
     // フルーツ定員の消化状況（ぬりえUIの「2/2」表示用）
-    booking: { fruitQuota: state.booking.fruitQuota || {}, fruitUsage: state.booking.fruitUsage || {}, fruitManual: state.booking.fruitManual || {} },
+    booking: { fruitQuota: state.booking.fruitQuota || {}, fruitUsage: state.booking.fruitUsage || {}, fruitManual: state.booking.fruitManual || {}, fixedAssignments: state.booking.fixedAssignments || {} },
     studentNg: Object.keys(state.booking.studentNg || {}).map((k) => { const [studentId, datetime] = k.split('|'); return { studentId, datetime }; }),
   };
 }
@@ -408,6 +408,9 @@ async function handle(req, res) {
         '/api/teacher/refund-complete': (b) => { const { store: st2 } = snapshot(); return api.completeRefund(st2, b, { at: new Date().toISOString() }); },
         '/api/teacher/notice': (b) => { const { store: st2 } = snapshot(); return api.queueNotice(st2, b, { at: new Date().toISOString() }); },
         '/api/teacher/gave-up': (b) => { const { store: st2 } = snapshot(); return api.logGaveUp(st2, b, { at: new Date().toISOString() }); },
+        // 固定枠: 生徒を選んで決める / 取り消す
+        '/api/teacher/fixed-slot': (b) => { const { store: st2 } = snapshot(); return api.assignFixedSlot(st2, { studentId: b.studentId, date: b.date, time: b.time, minutes: b.minutes, monthNth: b.monthNth }, { at: new Date().toISOString() }); },
+        '/api/teacher/fixed-slot-release': (b) => { const { store: st2 } = snapshot(); return api.releaseFixedSlot(st2, { studentId: b.studentId, date: b.date, time: b.time }, { at: new Date().toISOString() }); },
         '/api/teacher/slot-availability': (b) => { const { store: st2 } = snapshot(); return api.setSlotAvailability(st2, { slotKey: b.slotKey, status: b.status }, { at: new Date().toISOString() }); },
         // @why: [2026-12-13] ぬりえのバケツ塗り・元に戻すは数十セルを一度に変える。1セル1リクエストでは
         //   操作が遅く、途中失敗で半端な状態になるため、一括適用の経路を用意する（各セルはイベントとして残る）。
