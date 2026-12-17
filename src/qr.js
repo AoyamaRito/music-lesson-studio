@@ -9,14 +9,16 @@
 // <<< /BLOCK header
 
 // >>> BLOCK tables type=const
-// 総コードワード数（version 1..10）
-const TOTAL_CODEWORDS = [null, 26, 44, 70, 100, 134, 172, 196, 242, 292, 346];
+// 総コードワード数（version 1..15）
+const TOTAL_CODEWORDS = [null, 26, 44, 70, 100, 134, 172, 196, 242, 292, 346, 404, 466, 532, 581, 655];
 // 誤り訂正レベル M のブロック構成 [ecPerBlock, blocksGroup1, blocksGroup2]
 const EC_BLOCKS_M = [null, [10, 1, 0], [16, 1, 0], [26, 1, 0], [18, 2, 0], [24, 2, 0],
-  [16, 4, 0], [18, 4, 0], [22, 2, 2], [22, 3, 2], [26, 4, 1]];
+  [16, 4, 0], [18, 4, 0], [22, 2, 2], [22, 3, 2], [26, 4, 1],
+  [30, 1, 4], [22, 6, 2], [22, 8, 1], [24, 4, 5], [24, 5, 5]];
 // 位置検出パターンの中心（version >= 2）
 const ALIGN_CENTERS = [null, [], [6, 18], [6, 22], [6, 26], [6, 30], [6, 34],
-  [6, 22, 38], [6, 24, 42], [6, 26, 46], [6, 28, 50]];
+  [6, 22, 38], [6, 24, 42], [6, 26, 46], [6, 28, 50],
+  [6, 30, 54], [6, 32, 58], [6, 34, 62], [6, 26, 46, 66], [6, 26, 48, 70]];
 // <<< /BLOCK tables
 
 // >>> BLOCK gf type=function
@@ -72,7 +74,7 @@ function rsEncode(data, ec) {
 // >>> BLOCK encode type=function
 /** 収容できる最小の version（1..10）を返す。収まらなければ null */
 function chooseVersion(len) {
-  for (let v = 1; v <= 10; v++) {
+  for (let v = 1; v < TOTAL_CODEWORDS.length; v++) {
     const [ec, g1, g2] = EC_BLOCKS_M[v];
     const dataCw = TOTAL_CODEWORDS[v] - ec * (g1 + g2);
     // バイトモードのヘッダは version 1..9 で 4+8 ビット、10 で 4+16 ビット
@@ -308,7 +310,7 @@ function penalty(m) {
 function encode(text, { mask: forceMask } = {}) {
   const bytes = Buffer.from(String(text), 'utf8');
   const version = chooseVersion(bytes.length);
-  if (!version) throw new Error('QR の容量を超えている（version 10 / EC M まで）');
+  if (!version) throw new Error('QR の容量を超えている（version 15 / EC M まで）');
   const data = dataCodewords(bytes, version);
   const cw = withErrorCorrection(data, version);
   const size = 17 + version * 4;

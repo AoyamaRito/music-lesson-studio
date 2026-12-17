@@ -26,7 +26,9 @@ function issue({ studentId, secret, storeFile, now = Date.now(), ttlSec = TTL_SE
   if (!studentId) throw new Error('studentId が必要');
   const jti = crypto.randomBytes(9).toString('base64url');
   const exp = Math.floor(now / 1000) + ttlSec;
-  const ticket = auth.sign({ typ: 'qr-entry', sid: studentId, jti, exp, iat: Math.floor(now / 1000) }, secret);
+  // @why: 鍵を短くする（t/s/j）。QR は短いほどマス目が減り、安い端末・印刷でも読みやすい。
+  //   ただし exp は auth.verify が期限判定に使う名前なので変えない（変えると即 TICKET_INVALID になる）。
+  const ticket = auth.sign({ t: 'qr-entry', s: studentId, j: jti, exp }, secret);
   // 発行も記録する（使用済み判定と同じファイル。追記専用）
   appendLine(storeFile, { jti, studentId, exp, at: new Date(now).toISOString(), ev: 'issued', label });
   return { ticket, jti, studentId, exp };
@@ -43,11 +45,11 @@ function issue({ studentId, secret, storeFile, now = Date.now(), ttlSec = TTL_SE
 function consume({ ticket, secret, storeFile, now = Date.now() }) {
   const p = auth.verify(ticket, secret, now);
   if (!p) return { ok: false, error: 'TICKET_INVALID' };
-  if (p.typ !== 'qr-entry') return { ok: false, error: 'TICKET_INVALID' };
-  if (!p.sid || !p.jti) return { ok: false, error: 'TICKET_INVALID' };
-  if (isUsed(storeFile, p.jti)) return { ok: false, error: 'TICKET_USED' };
-  appendLine(storeFile, { jti: p.jti, studentId: p.sid, exp: p.exp, at: new Date(now).toISOString(), ev: 'used' });
-  return { ok: true, studentId: p.sid, jti: p.jti };
+  if (p.t !== 'qr-entry') return { ok: false, error: 'TICKET_INVALID' };
+  if (!p.s || !p.j) return { ok: false, error: 'TICKET_INVALID' };
+  if (isUsed(storeFile, p.j)) return { ok: false, error: 'TICKET_USED' };
+  appendLine(storeFile, { jti: p.j, studentId: p.s, exp: p.exp, at: new Date(now).toISOString(), ev: 'used' });
+  return { ok: true, studentId: p.s, jti: p.j };
 }
 
 /** 使用済み判定（ファイルを1行ずつ読む。件数は月謝の人数分なので十分小さい） */

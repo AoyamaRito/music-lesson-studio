@@ -42,7 +42,7 @@ test('SVG の矩形は行列と等価（run に畳んでも塗る範囲は同じ
 });
 
 test('容量超過は例外（黙って切らない）', () => {
-  assert.throws(() => qr.encode('a'.repeat(400)), /容量/);
+  assert.throws(() => qr.encode('a'.repeat(500)), /容量/);
 });
 // <<< /BLOCK golden
 
@@ -73,7 +73,7 @@ test('入場チケット: 改竄・期限切れ・別鍵は通らない', () => 
   const file = tmpFile();
   const t = qrTicket.issue({ studentId: 'S1', secret, storeFile: file });
   const body = t.ticket.split('.')[0];
-  const forged = Buffer.from(JSON.stringify({ typ: 'qr-entry', sid: 'S9', jti: 'zzz', exp: 9999999999 })).toString('base64url');
+  const forged = Buffer.from(JSON.stringify({ t: 'qr-entry', s: 'S9', j: 'zzz', exp: 9999999999 })).toString('base64url');
   assert.equal(qrTicket.consume({ ticket: `${forged}.${t.ticket.split('.')[1]}`, secret, storeFile: file }).error, 'TICKET_INVALID');
   assert.equal(qrTicket.consume({ ticket: t.ticket, secret: crypto.randomBytes(32), storeFile: file }).error, 'TICKET_INVALID');
   // 期限切れ（TTL を過ぎた時刻で検証）
@@ -90,7 +90,7 @@ test('入場チケット: 予約のパス（/s）に出る。決済とは別系�
   // 署名の payload にも金額が無い
   const secret = crypto.randomBytes(32);
   const p = auth.verify(qrTicket.issue({ studentId: 'S1', secret, storeFile: tmpFile() }).ticket, secret);
-  assert.deepEqual(Object.keys(p).sort(), ['exp', 'iat', 'jti', 'sid', 'typ']);
+  assert.deepEqual(Object.keys(p).sort(), ['exp', 'j', 's', 't']);
 });
 // <<< /BLOCK ticket
 
