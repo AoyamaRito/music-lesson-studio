@@ -412,6 +412,8 @@ function apiReceipt(body) {
 // ヘッダ x-student-id / クエリ ?studentId= / ボディ .studentId のいずれかで受け取る仮実装。
 const api = require('./api');
 const auth = require('./auth');
+const qrTicket = require('./qr-ticket');
+const qr = require('./qr');
 
 // >>> BLOCK authpolicy type=function
 // @why: [2026-12-13] 認証の既定を「閉じる」側へ倒す。UI は変えず、画面の代わりに署名で守る。
@@ -584,6 +586,82 @@ async function handle(req, res) {
     // @why: 署名付きトークンを発行することで、以後のリクエストは「ヘッダの自己申告」でなく
     //   このサーバが発行した身元になる（他人の ID を打っても他人になれない…のは ID のみ方式の限界。
     //   DEMO_MODE 以外では本人確認手段が入るまで既定で閉じる）。
+    // @why: [2026-12-13] 「決済の QR を読むと予約できる」という要件は、**資格情報を混ぜると危険**。
+    //   QR は撮影・転送できる＝実質パスワード。金額を持つ決済 QR を入場に使うと、撮られただけで
+    //   他人がその金額を払え、ログインもできてしまう。よって予約用（この /s）は
+    //   「金額を持たない・15分・単回・生徒に束縛」に限定し、決済は外部（Square/Stripe）の QR に分ける。
+    if (req.method === 'POST' && p === '/api/teacher/qr-ticket') {
+      if (!teacherAuthed) return guardTeacher();
+      const body = await readBody(req);
+      const sid = String(body.studentId || '').trim();
+      const st = studentOf(sid);
+      if (!st) return sendJson(res, 404, { error: 'UNKNOWN_STUDENT' });
+      const t = qrTicket.issue({
+        studentId: sid,
+        secret: auth.secretOf(dataDir()),
+        storeFile: path.join(dataDir(), 'qr-tickets.jsonl'),
+        label: 'teacher-screen',
+      });
+      const base = (isHttps(req) ? 'https://' : 'http://') + hostOf(req);
+      const url = qrTicket.entryUrl(base, t.ticket);
+      audit('QR_TICKET_ISSUED', { studentId: sid }, '入場チケットの発行（予約用・15分・単回）');
+      return sendJson(res, 200, {
+        ok: true,
+        studentId: sid,
+        expiresIn: qrTicket.TTL_SEC,
+        url,
+        ticket: t.ticket,
+        svg: qr.toSvg(url, { scale: 6, margin: 4 }), // 画面に出す用（印刷しても粗くならない）
+      });
+    }
+    // 入場ページ（QR の読み取り先）。金額は扱わない。JS が動かなくても「何が起きたか」を出す。
+    if (req.method === 'GET' && p === '/s') {
+      res.setHeader('Cache-Control', 'no-store');
+      return serve('entry.html');
+    }
+    // 入場 API: チケット（単回）＋端末ID → 生徒セッション
+    if (req.method === 'POST' && p === '/api/login/qr') {
+      const body = await readBody(req);
+      const deviceId = String(body.deviceId || '').trim();
+      if (!require('./join-code').isValidDeviceId(deviceId)) return sendJson(res, 400, { error: 'DEVICE_ID_REQUIRED' });
+      const key = clientKey(req);
+      const used = qrTicket.consume({
+        ticket: String(body.ticket || ''),
+        secret: auth.secretOf(dataDir()),
+        storeFile: path.join(dataDir(), 'qr-tickets.jsonl'),
+      });
+      if (!used.ok) {
+        // @why: 失敗も数える（QR の総当たりは署名で既に不可能なので、ここは事故・共有の検知が目的）。
+        //   正解は通す既存方針に合わせ、消費できた時点でカウンタを戻す。
+        if (!loginLimiter.allow(key, Date.now())) return sendJson(res, 429, { error: 'TOO_MANY_ATTEMPTS' });
+        return sendJson(res, used.error === 'TICKET_USED' ? 409 : 401, { error: used.error });
+      }
+      const sid = used.studentId;
+      const student = studentOf(sid);
+      if (!student) return sendJson(res, 401, { error: 'UNKNOWN_STUDENT' });
+      if (student.status && student.status !== 'ACTIVE') return sendJson(res, 403, { error: 'STUDENT_INACTIVE' });
+      const devices = student.devices || [];
+      const known = devices.find((d) => d.deviceId === deviceId);
+      if (!known && devices.length > 0) return sendJson(res, 403, { error: 'DEVICE_PENDING' });
+      if (!known) {
+        patchStudent(sid, (s) => {
+          s.devices = s.devices || [];
+          s.devices.push({ deviceId, label: String(body.deviceLabel || '').slice(0, 40) || 'QR端末', approvedAt: new Date().toISOString() });
+          s.authEpoch = s.authEpoch || 0;
+        });
+        audit('DEVICE_APPROVED', { studentId: sid, deviceId }, 'QR 入場での初回端末の自動承認');
+      }
+      loginLimiter.reset(key);
+      const cur = studentOf(sid) || student;
+      const nowSec = Math.floor(Date.now() / 1000);
+      const token = auth.sign({ role: 'student', sid, dev: deviceId, ep: cur.authEpoch || 0, exp: nowSec + STUDENT_TTL, iat: nowSec }, auth.secretOf(dataDir()));
+      audit('QR_ENTRY_OK', { studentId: sid }, '入場チケットでログイン（予約用・決済は別系統）');
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Set-Cookie': auth.cookie({ name: 'student_session', value: token, maxAgeSec: STUDENT_TTL, secure: isHttps(req) }),
+      });
+      return res.end(JSON.stringify({ ok: true, token, studentId: sid, name: student.name || null, expiresIn: STUDENT_TTL }));
+    }
     // 生徒ログイン: 生徒ID + 参加コード（先生が紙で渡す8桁）+ 端末ID
     if (req.method === 'POST' && p === '/api/login') {
       const body = await readBody(req);

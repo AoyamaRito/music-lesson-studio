@@ -98,6 +98,10 @@ const EVENT_TYPES = {
   DEVICE_APPROVED: 'DEVICE_APPROVED',     // 端末の承認（2台目以降は先生の承認が要る）
   DEVICE_REVOKED: 'DEVICE_REVOKED',       // 端末の失効（紛失・共用PCの取り消し）
   AUTH_EPOCH_BUMPED: 'AUTH_EPOCH_BUMPED', // 全端末ログアウト（署名トークンを一括失効）
+  // @why: [2026-12-13] 予約用の入場 QR（金額を持たない別系統）。決済の QR と混ぜないことを型でも表す。
+  //   チケット自体（署名値）はイベントに書かない。発行・入場の事実だけを残す。
+  QR_TICKET_ISSUED: 'QR_TICKET_ISSUED',   // 入場チケットの発行（予約用・15分・単回）
+  QR_ENTRY_OK: 'QR_ENTRY_OK',             // 入場チケットでのログイン成立
   // @why: [2026-12-13] 「先生がログインできない」の切り分けに毎回時間を使った（サーバ側は 200 なのに
   //   画面では失敗、等）。試行の結果だけを残す（パスワードは絶対に書かない）。原因の追跡に使う。
   LOGIN_OK: 'LOGIN_OK',             // ログイン成立（role とホストのみ）
@@ -179,6 +183,8 @@ const REQUIRED_PAYLOAD = {
   [EVENT_TYPES.DEVICE_APPROVED]:  { studentId: 'string', deviceId: 'string' },
   [EVENT_TYPES.DEVICE_REVOKED]:   { studentId: 'string', deviceId: 'string' },
   [EVENT_TYPES.AUTH_EPOCH_BUMPED]: { studentId: 'string' },
+  [EVENT_TYPES.QR_TICKET_ISSUED]: { studentId: 'string' },
+  [EVENT_TYPES.QR_ENTRY_OK]:      { studentId: 'string' },
   // --- Google Calendar 連携系（個人情報なし・参照IDと日時のみ） ---
   [EVENT_TYPES.GOOGLE_SYNCED]:     { reservationId: 'string', googleEventId: 'string', action: 'string' },
   [EVENT_TYPES.GOOGLE_SYNC_FAILED]: { reservationId: 'string', action: 'string', errorMessage: 'string' },

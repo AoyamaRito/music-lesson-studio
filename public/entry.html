@@ -1,0 +1,108 @@
+<!-- >>> BLOCK header type=header -->
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>入場</title>
+<style>
+  :root { color-scheme: light dark; --fg:#111; --bg:#fff; --muted:#667; --line:#e3e3e8; --accent:#2f6feb; --danger:#b3261e; }
+  @media (prefers-color-scheme: dark) { :root { --fg:#e9e9ee; --bg:#141418; --muted:#9a9aa8; --line:#2b2b33; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.6 system-ui,-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif; }
+  main { max-width: 460px; margin: 0 auto; padding: 24px 18px 40px; }
+  h1 { font-size: 19px; margin: 8px 0 4px; }
+  p.lead { color: var(--muted); margin: 0 0 20px; font-size: 14px; }
+  .card { border:1px solid var(--line); border-radius:14px; padding:18px; }
+  .ok { color:#1e7d43; font-weight:600; }
+  .ng { color:var(--danger); font-weight:600; }
+  .row { display:flex; justify-content:space-between; gap:12px; border-top:1px solid var(--line); padding:10px 0; font-size:14px; }
+  .row:first-of-type { border-top:0; }
+  .row span:first-child { color:var(--muted); }
+  button { width:100%; margin-top:16px; padding:14px; font-size:16px; border-radius:12px; border:0; background:var(--accent); color:#fff; font-weight:600; }
+  button[disabled] { opacity:.55; }
+  .note { font-size:12px; color:var(--muted); margin-top:14px; }
+  .spinner { color: var(--muted); font-size:14px; }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="title">入場しています…</h1>
+  <p class="lead" id="lead">QR のチケットを確認しています。このままお待ちください。</p>
+  <div class="card" id="card">
+    <div class="row"><span>状態</span><span id="state" class="spinner">確認中</span></div>
+    <div class="row"><span>生徒</span><span id="who">—</span></div>
+    <div class="row"><span>期限</span><span id="exp">—</span></div>
+  </div>
+  <button id="go" hidden>予約画面へ</button>
+  <p class="note" id="note"></p>
+</main>
+<script>
+// @why: [2026-12-13] 決済の QR とは別の「入場券」。金額を持たない・15分で失効・単回。
+//   JS が無い端末では何も起きないので、その旨を最初に出す（押しても無反応にしない）。
+(function () {
+  var q = new URLSearchParams(location.search);
+  var ticket = q.get('t') || '';
+<!-- <<< /BLOCK header -->
+<!-- >>> BLOCK $ type=function -->
+  var $ = function (id) { return document.getElementById(id); };
+<!-- <<< /BLOCK $ -->
+<!-- >>> BLOCK section_2 type=module -->
+  var KEY = 'ms.deviceId';
+<!-- <<< /BLOCK section_2 -->
+<!-- >>> BLOCK deviceId type=function -->
+  function deviceId() {
+    var v = null;
+    try { v = localStorage.getItem(KEY); } catch (_) {}
+    if (v) return v;
+    var b = new Uint8Array(16);
+    (crypto.getRandomValues ? crypto : window.msCrypto).getRandomValues(b);
+    var s = 'dev-' + Array.prototype.map.call(b, function (x) { return ('0' + x.toString(16)).slice(-2); }).join('');
+    try { localStorage.setItem(KEY, s); } catch (_) {}
+    return s;
+  }
+<!-- <<< /BLOCK deviceId -->
+<!-- >>> BLOCK fail type=function -->
+  function fail(msg, hint) {
+    $('title').textContent = '入場できませんでした';
+    $('state').textContent = msg;
+    $('state').className = 'ng';
+    $('lead').textContent = hint || '先生にもう一度 QR を出してもらってください。';
+  }
+<!-- <<< /BLOCK fail -->
+<!-- >>> BLOCK footer type=footer -->
+  if (!ticket) { fail('チケットがありません', 'QR を読み取り直してください。'); return; }
+  var dev = deviceId();
+  fetch('/api/login/qr', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ ticket: ticket, deviceId: dev, deviceLabel: navigator.userAgent.slice(0, 40) })
+  }).then(function (r) { return r.json().then(function (d) { return { s: r.status, d: d }; }); })
+    .then(function (x) {
+      if (x.s === 200 && x.d.token) {
+        try { localStorage.setItem('ms.token', x.d.token); localStorage.setItem('demoSid', x.d.studentId); } catch (_) {}
+        $('state').textContent = '入場済み';
+        $('state').className = 'ok';
+        $('who').textContent = x.d.studentId + (x.d.name ? '（' + x.d.name + '）' : '');
+        $('exp').textContent = x.d.expiresIn ? Math.round(x.d.expiresIn / 60) + ' 分' : '—';
+        $('go').hidden = false;
+        $('go').onclick = function () { location.href = '/student'; };
+        history.replaceState(null, '', '/s');
+        return;
+      }
+      var e = x.d && x.d.error ? x.d.error : 'UNKNOWN';
+      if (e === 'TICKET_USED') return fail('このチケットは使用済みです', 'QR は1回だけ使えます。先生に新しい QR を出してもらってください。');
+      if (e === 'TICKET_INVALID') return fail('チケットが無効です', '期限切れ（15分）か、別の教室の QR かもしれません。');
+      if (e === 'DEVICE_PENDING') return fail('この端末は先生の承認待ちです', '先生に「端末の承認」をしてもらうと入れます。');
+      if (e === 'TOO_MANY_ATTEMPTS') return fail('試行が多すぎます', '1分待ってから、もう一度読み取ってください。');
+      if (e === 'STUDENT_INACTIVE') return fail('この生徒は停止中です', '先生に確認してください。');
+      return fail('入場できませんでした（' + e + '）');
+    })
+    .catch(function () { fail('通信できませんでした', '電波の良い場所でもう一度 QR を読み取ってください。'); });
+})();
+</script>
+</body>
+</html>
+
+<!-- <<< /BLOCK footer -->
