@@ -180,8 +180,10 @@ test('残数E2E: 期限切れの券は残数に数えられず「期限切れ」
   try {
     const stu = await newPage(browser);
     await stu.goto(srv.base + '/student?studentId=S2');
-    await stu.waitForFunction(() => !document.querySelector('#sid-overlay') || document.querySelector('#sid-overlay').style.display === 'none', null, { timeout: 10000 });
-    await stu.waitForFunction(() => /期限切れ|expired/.test(document.body.textContent), null, { timeout: 10000 });
+    // @why: npm test は全ファイル並列で走り、負荷が高いと描画が遅れる。残数カードが出るまで
+    //   忍耐強めに待つ（タイムアウト競合によるフレーキー抑止）。
+    await stu.waitForFunction(() => !document.querySelector('#sid-overlay') || document.querySelector('#sid-overlay').style.display === 'none', null, { timeout: 20000 });
+    await stu.waitForFunction(() => /期限切れ|expired/.test(document.body.textContent), null, { timeout: 20000 });
     const r = await stu.evaluate(async () => (await fetch('/api/me/remaining', { credentials: 'same-origin' })).json());
     assert.ok(r && r.remaining, 'remaining 投影が返る');
     const any = Object.values(r.remaining)[0];
