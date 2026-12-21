@@ -337,12 +337,15 @@ document.querySelectorAll('nav.tabs button').forEach(b=>b.addEventListener('clic
 
 function renderRemain(){
   if(!remainData)return;
-  const p=remainData.products[product]||{bookable:0,reserved:0,remainingTotal:0,candidates:0,desiredCount:0};
-  $('#rBookable').textContent=p.bookable;
-  $('#rReserved').textContent=p.reserved;
-  $('#rTotal').textContent=p.remainingTotal;
-  $('#rCand').textContent=p.candidates;
-  $('#rDesired').textContent=p.desiredCount;
+  // @why: [2026-12-21] API の実形状は {remaining:{[minutes]:{bookable,reserved,consumed,expired}}}。
+  //   旧実装は存在しない remainData.products を読んで TypeError → 残数カードがずっと「-」だった（ブラウザE2Eで検出）。
+  const m=(remainData.remaining||{})[String(product)]||{bookable:0,reserved:0,consumed:0,expired:0};
+  $('#rBookable').textContent=m.bookable;
+  $('#rReserved').textContent=m.reserved;
+  $('#rTotal').textContent=(m.bookable||0)+(m.reserved||0);
+  // 候補・希望枠数は API が返さないため「-」（実装されたらここを差し替える）
+  $('#rCand').textContent='-';
+  $('#rDesired').textContent='-';
 }
 $('#p60').addEventListener('click',()=>{product='60';$('#p60').setAttribute('aria-pressed','true');$('#p120').setAttribute('aria-pressed','false');renderRemain();});
 $('#p120').addEventListener('click',()=>{product='120';$('#p120').setAttribute('aria-pressed','false');$('#p60').setAttribute('aria-pressed','true');renderRemain();});
