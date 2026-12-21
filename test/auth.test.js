@@ -79,7 +79,7 @@ test('パスワード比較は長さが違っても例外を投げない（定�
   assert.equal(auth.passwordEquals('', 'x'), false);
 });
 
-test('署名鍵は data 配下に 0600 で作られ、再取得しても同じ', () => {
+test('署名鍵は data 配下に 0600 で作られ、再取得しても同じ', { skip: process.platform === 'win32' && 'Windows は POSIX chmod を持たない（0600 が返らず実機差になる。本番 Linux で検証される）' }, () => {
   const dir = tmpData();
   const s1 = auth.secretOf(dir);
   const s2 = auth.secretOf(dir);
@@ -419,7 +419,7 @@ test('1MB を超える本文は 413 で理由を返す（接続を黙って切�
   });
 });
 
-test('data ディレクトリは 700、マスタとイベントは 600（PII を他ユーザーに読ませない）', async () => {
+test('data ディレクトリは 700、マスタとイベントは 600（PII を他ユーザーに読ませない）', { skip: process.platform === 'win32' && 'Windows は POSIX chmod を持たない（実機差。本番 Linux で検証される）' }, async () => {
   await withStrictServer(async (base, dataDir) => {
     const mode = (p) => fs.statSync(p).mode & 0o777;
     assert.equal(mode(dataDir), 0o700);

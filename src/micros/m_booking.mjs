@@ -4,7 +4,7 @@
 //   独立実装が20ストリーム等価性テストを通ったため正本チップへ昇格した。
 //   booking.js は api.js の正本（参照実装）として残す。両者は等価性テストで恒久照合。
 // @tags: SPEC, MICRO, BOOKING, AMATERASU_V10, PURE_IMPL
-import { defineChip } from "/home/aoyama/.local/share/amaterasu-yume/AMATERASU-YUME-PORTABLE/amaterasu-v10/bus.mjs";
+import { defineChip } from "./v10/bus.mjs";
 import { projectReservations, projectAvailability } from "./domain.mjs";
 
 export const chipBooking = defineChip("m_booking", {

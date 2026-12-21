@@ -3,8 +3,8 @@
 //   wires/studio.wires で配線する。AMATERASU v10 の verifyHub / runHubOnce と互換なので、
 //   `node amaterasu.mjs verify --wires wires/studio.wires --dir src/micros` での静的検証と CLI run も同じ配線で通る。
 // @tags: SPEC, AMATERASU_V10, HARDWARE_BUS, ENTRY
-import { defineMicro, compileWires, verifyHub, runHub } from "/home/aoyama/.local/share/amaterasu-yume/AMATERASU-YUME-PORTABLE/amaterasu-v10/micro.mjs";
-import { formatEvent } from "/home/aoyama/.local/share/amaterasu-yume/AMATERASU-YUME-PORTABLE/amaterasu-v10/kernel.mjs";
+import { defineMicro, compileWires, verifyHub, runHub } from "./v10/micro.mjs";
+import { formatEvent } from "./v10/kernel.mjs";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";

@@ -2,7 +2,7 @@
 // @why: [2026-12-11] 大規模改修に備えドメインロジックをチップ単位へ局所化。イベント列のスキーマ検証（src/events/schema.js）を1チップに隔離し、
 //   改修はこのチップ内で完結させる。検証は副作用なし（純粋 run）、壊れたイベントは FLT ではなく ERRORS 配列で報告（部分読みを許す）。
 // @tags: SPEC, MICRO, EVENT_STORE, AMATERASU_V10
-import { defineChip } from "/home/aoyama/.local/share/amaterasu-yume/AMATERASU-YUME-PORTABLE/amaterasu-v10/bus.mjs";
+import { defineChip } from "./v10/bus.mjs";
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const { validateEvent } = require("../events/schema.js");

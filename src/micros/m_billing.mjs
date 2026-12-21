@@ -2,7 +2,7 @@
 // @why: [2026-12-11] 請求ドメイン（請求・入金・領収・返金・未払い・契約料金）を1チップへ局所化。
 //   請求まわりの改修（Q-17再請求・Q-22領収など）はこのチップと invoicing/refunds/unpaid/contractPrice 各投影に収まる。
 // @tags: SPEC, MICRO, BILLING, AMATERASU_V10
-import { defineChip } from "/home/aoyama/.local/share/amaterasu-yume/AMATERASU-YUME-PORTABLE/amaterasu-v10/bus.mjs";
+import { defineChip } from "./v10/bus.mjs";
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const { projectInvoicing } = require("../projections/invoicing.js");

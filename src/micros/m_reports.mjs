@@ -1,7 +1,7 @@
 // >>> BLOCK main type=file
 // @why: [2026-12-11] 残数3区分と日次/月次集計を1チップへ局所化。レポート系の改修（集計軸の追加など）はこのチップに収める。
 // @tags: SPEC, MICRO, REPORTS, AMATERASU_V10
-import { defineChip } from "/home/aoyama/.local/share/amaterasu-yume/AMATERASU-YUME-PORTABLE/amaterasu-v10/bus.mjs";
+import { defineChip } from "./v10/bus.mjs";
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const { projectRemaining } = require("../projections/remaining.js");
