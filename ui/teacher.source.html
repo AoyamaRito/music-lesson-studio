@@ -197,6 +197,13 @@
   th { letter-spacing: .08em; text-transform: uppercase; }
 }
 
+/* @why: [ホバー説明] UI部品にカーソルを乗せると短文の説明が出る。data-tip属性だけ足せば対象が増やせる */
+.ui-tip{position:fixed;z-index:9999;max-width:280px;background:#17181a;color:#fff;font-size:12px;line-height:1.5;padding:6px 10px;border-radius:6px;pointer-events:none;box-shadow:0 2px 8px rgba(0,0,0,.35);}
+.ui-tip[hidden]{display:none;}
+/* @why: [次の操作ヒント] 淡いパルスで「次に押すとよい要素」をさりげなく1つだけ示す。目立ちすぎない・クリックで解除 */
+@keyframes uinext-pulse{0%,100%{box-shadow:0 0 0 0 rgba(64,132,255,0);}50%{box-shadow:0 0 0 6px rgba(64,132,255,.35);}}
+.ui-next{animation:uinext-pulse 2.6s ease-in-out infinite;}
+.ui-next::after{content:'次へ';position:absolute;top:-10px;right:-8px;background:#4084ff;color:#fff;font-size:10px;font-weight:700;line-height:1;padding:3px 6px;border-radius:999px;pointer-events:none;}
 <!-- <<< /BLOCK style -->
 
 <!-- >>> BLOCK markup type=markup -->
@@ -208,7 +215,8 @@
       <span class="updated" id="updated-label"></span>
       <span class="head-actions">
         <button class="auto-toggle" id="auto-toggle" type="button">自動更新 ON</button>
-        <a class="student-link" href="/student">生徒画面へ →</a>
+        <button class="auto-toggle" id="auto-toggle" type="button" data-tip="ONにすると新しい申請を自動で再読み込みします">自動更新 ON</button>
+        <a class="student-link" href="/student" data-tip="生徒用の画面を別タブで開きます">生徒画面へ →</a>
       </span>
     </div>
     <nav>
@@ -217,7 +225,12 @@
       <button data-tab="remaining">③ 残数・期限</button>
       <button data-tab="billing">④ 請求・入金 <span class="nav-badge warn" id="nav-billing" hidden>0</span></button>
       <button data-tab="students">⑤ 生徒マスタ</button>
-      <button data-tab="slotmap">⑥ 固定枠MAP</button>
+      <button data-tab="dashboard" class="active" data-tip="今日の状況と承認待ち・未払いのまとめ">① ダッシュボード</button>
+      <button data-tab="approvals" data-tip="生徒から届いた予約申請の承認・却下">② 予約承認待ち <span class="nav-badge" id="nav-approvals" hidden>0</span></button>
+      <button data-tab="remaining" data-tip="生徒ごとの残数と期限切れの確認">③ 残数・期限</button>
+      <button data-tab="billing" data-tip="請求の作成と入金・領収書の管理">④ 請求・入金 <span class="nav-badge warn" id="nav-billing" hidden>0</span></button>
+      <button data-tab="students" data-tip="生徒の基本情報とログイン管理（参加コードの発行）">⑤ 生徒マスタ</button>
+      <button data-tab="slotmap" data-tip="カレンダーで受付枠の開閉と生徒の固定枠を設定">⑥ 固定枠MAP</button>
     </nav>
   </div>
 </header>
@@ -274,14 +287,14 @@
           <div id="code-expires" class="muted" style="font-size:12px;"></div>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button class="btn" id="code-print" type="button">印刷</button>
+          <button class="btn" id="code-print" type="button" data-tip="参加コードを印刷して生徒さんにお渡しできます">印刷</button>
           <button class="btn" id="code-close" type="button">閉じる</button>
         </div>
       </div>
       <details style="margin-top:12px;">
         <summary style="cursor:pointer;">この生徒の端末（承認・失効）</summary>
         <div id="device-list" style="margin-top:8px;"></div>
-        <button class="btn" id="device-logout-all" type="button" style="margin-top:8px;background:#c1121f;color:#fff;border:0;">全端末ログアウト</button>
+        <button class="btn" id="device-logout-all" type="button" data-tip="この生徒がログイン中の全端末を強制的にログアウトさせます" style="margin-top:8px;background:#c1121f;color:#fff;border:0;">全端末ログアウト</button>
       </details>
     </div>
   </section>
@@ -295,7 +308,9 @@
         <label class="f">終了<select id="bulk-end"></select></label>
         <button class="btn primary" id="bulk-open">この時間を開く</button>
         <button class="btn quiet" id="bulk-close">この時間を閉じる（🔒）</button>
-        <button class="btn quiet" id="bulk-reset">表示中の月をすべて🟢に戻す</button>
+        <button class="btn primary" id="bulk-open" data-tip="指定した曜日・時間帯の枠をまとめて受付可能（🟢）にします">この時間を開く</button>
+        <button class="btn quiet" id="bulk-close" data-tip="指定した時間帯の枠を閉じます（予約済みの枠は保護されます）">この時間を閉じる（🔒）</button>
+        <button class="btn quiet" id="bulk-reset" data-tip="表示中の月の閉じた枠をすべて受付可能に戻します">表示中の月をすべて🟢に戻す</button>
       </div>
       <p class="muted" style="margin-top:6px;">例: 「火曜 14:00〜19:00 を開く」→ 該当の全セルが 🟢 になります。セルを個別にクリックしても切り替えられます。</p>
       <div id="bulk-result" class="muted" style="margin-top:4px;"></div>
@@ -374,6 +389,13 @@ function render() {
   const nb1 = $('#nav-approvals'), nb2 = $('#nav-billing');
   if (nb1) { const n = (S.pendingApprovals || []).length; nb1.textContent = n; nb1.hidden = n === 0; }
   if (nb2) { const n = (S.remaining || []).filter((r) => r.stopped).length; nb2.textContent = n; nb2.hidden = n === 0; }
+  // @why: [次の操作ヒント] 状態から「次に見るべきタブ」を1つだけ淡く示す（承認待ち > 停止中の残数）。なければ何も出さない
+  (function(){
+    if (typeof uiNext === 'undefined') return;
+    if (nb1 && !nb1.hidden) uiNext.set(nb1.closest('[data-tab]') || nb1);
+    else if (nb2 && !nb2.hidden) uiNext.set(nb2.closest('[data-tab]') || nb2);
+    else uiNext.clear();
+  })();
 
   // ① ダッシュボード
   const nl = $('#next-lesson'), nu = S.dashboard.nextUpcoming;
@@ -1184,4 +1206,38 @@ render = function () {
 
 refresh(); setupAuto();
 const ss = $('#student-search'); if (ss) ss.addEventListener('input', () => render());
+// @why: [ホバー説明] data-tip 属性の要素にホバーすると短文の説明を出す。対象は属性を足すだけで増える
+(function(){
+  var tip=document.createElement('div');
+  tip.className='ui-tip';tip.hidden=true;document.body.appendChild(tip);
+  function show(el){
+    var t=el.closest?el.closest('[data-tip]'):null;
+    if(!t){tip.hidden=true;return;}
+    tip.textContent=t.getAttribute('data-tip');
+    tip.hidden=false;
+    var r=t.getBoundingClientRect(),w=tip.offsetWidth,h=tip.offsetHeight;
+    var x=Math.min(Math.max(8,r.left+r.width/2-w/2),window.innerWidth-w-8);
+    var y=r.top-h-8; if(y<8)y=r.bottom+8;
+    tip.style.left=x+'px';tip.style.top=y+'px';
+  }
+  document.addEventListener('pointerover',function(e){show(e.target);});
+  document.addEventListener('pointerout',function(e){
+    var to=e.relatedTarget;
+    if(!to||!to.closest||!to.closest('[data-tip]'))tip.hidden=true;
+  });
+  window.addEventListener('scroll',function(){tip.hidden=true;},true);
+  // --- 次の操作ヒント（常に1要素だけ・淡いパルス・クリックで解除） ---
+  var cur=null;
+  window.uiNext={
+    set:function(el){
+      if(cur&&cur!==el)cur.classList.remove('ui-next');
+      cur=el||null;
+      if(cur){cur.style.position=cur.style.position||'relative';cur.classList.add('ui-next');}
+    },
+    clear:function(){if(cur){cur.classList.remove('ui-next');cur=null;}}
+  };
+  document.addEventListener('pointerdown',function(e){
+    if(cur&&e.target.closest&&e.target.closest('.ui-next'))window.uiNext.clear();
+  },true);
+})();
 <!-- <<< /BLOCK script -->

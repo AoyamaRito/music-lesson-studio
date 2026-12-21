@@ -15,7 +15,8 @@ const PUBLIC_DIR = path.join(UI_DIR, '..', 'public');
 /** BLOCK マーカー（<!-- >>> BLOCK name type=t --> ... <!-- <<< /BLOCK name -->）で区切られた本文を抽出する */
 function parseBlocks(sourceText) {
   const blocks = {};
-  const re = /<!--\s*>>>\s*BLOCK\s+([\w.-]+)[^\n]*-->\n([\s\S]*?)<!--\s*<<<\s*\/BLOCK\s+\1\s*-->/g;
+  // @why: [2026-12-21] ソースが CRLF でチェックアウトされても parse できるよう改行を \r?\n に許容（LF 固定だと missing block になる）
+  const re = /<!--\s*>>>\s*BLOCK\s+([\w.-]+)[^\n]*-->\r?\n([\s\S]*?)<!--\s*<<<\s*\/BLOCK\s+\1\s*-->/g;
   for (const [, name, body] of sourceText.matchAll(re)) blocks[name] = body;
   return blocks;
 }
