@@ -13,11 +13,15 @@ const { projectBooking } = require('./booking');
 
 // <<< /BLOCK header
 // >>> BLOCK rebuildAll type=function
-function rebuildAll(events) {
+/**
+ * @param {string} [now] 未払いフェーズ判定の時刻。省略すると最終イベント時刻になる（イベント停止中は時刻が止まる）。
+ *   本番・チップ経由は実時刻を渡す（phase は時間ベースの仕様なので）。
+ */
+function rebuildAll(events, now) {
   return {
     remaining: projectRemaining(events),
     contractPrice: projectContractPrice(events),
-    unpaid: projectUnpaid(events),
+    unpaid: projectUnpaid(events, now),
     refunds: projectRefunds(events),
     booking: projectBooking(events),
     invoicing: projectInvoicing(events),

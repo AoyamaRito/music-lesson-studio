@@ -58,6 +58,7 @@ export async function runStudioOnce({ events, now }) {
     contractPrice: g("res.contractPrice"),
     remaining: g("res.remaining"),
     reports: g("res.reports"),
+    receipts: g("res.receipts"),
   };
 }
 // <<< /BLOCK runStudioOnce

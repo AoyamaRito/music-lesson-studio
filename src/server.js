@@ -169,8 +169,53 @@ function hostOf(req) { return String(req.headers['x-forwarded-host'] || req.head
 
 function snapshot() {
   const store = new EventStore(eventsFile());
-  const state = rebuildAll(store.allEvents());
+  // @why: [2026-12-21] 読み系を Amaterasu v10 チップ経由に載せ替え。チップ投影は append 後に
+  //   非同期で再計算してキャッシュし、鮮度（イベント件数）が合う間はこれを返す。
+  //   書き込み直後の1回だけは直接投影（rebuildAll）で即応し、裏でチップを更新する。
+  //   チップ失敗時も直接投影に素早く落ちる（読みを止めない）。
+  if (chipState && chipRev === store.allEvents().length) {
+    return { store, state: chipState, viaMicros: true };
+  }
+  const state = rebuildAll(store.allEvents(), new Date().toISOString());
+  refreshChipState(store); // fire and forget（失敗はログのみ）
   return { store, state };
+}
+
+// ---- Amaterasu v10 チップ経由の状態キャッシュ ----
+// @why: [2026-12-21] ドメインロジックはチップ単位に局所化済み（src/micros）。本番の読み系もチップ経由にし、
+//   直接投影（rebuildAll）はチップ失敗時のフォールバックに降格させる。server.js は CJS・チップは ESM なので
+//   動的 import() で読む。起動時に等価ゲートを回し、不整合はログに出す（strict 時は起動失敗）。
+let microsMod = null; // runStudioOnce（動的 import 後に設定）
+let chipState = null; // チップ投影の最新キャッシュ（rebuildAll と同じ形）
+let chipRev = -1;     // キャッシュが対応するイベント件数
+let chipRefreshing = false;
+
+function loadMicros() {
+  import('./micros/index.mjs')
+    .then((m) => { microsMod = m; })
+    .catch((e) => console.warn('[micros] チップ入口を読めませんでした: ' + e.message));
+}
+loadMicros();
+
+async function refreshChipState(store) {
+  if (!microsMod || chipRefreshing) return;
+  const rev = store.allEvents().length;
+  if (rev === chipRev) return;
+  chipRefreshing = true;
+  try {
+    const r = await microsMod.runStudioOnce({ events: store.allEvents(), now: new Date().toISOString() });
+    if (!r.valid) throw new Error('チップ検証エラー: ' + JSON.stringify(r.errors || []).slice(0, 200));
+    chipState = {
+      remaining: r.remaining, contractPrice: r.contractPrice, unpaid: r.unpaid,
+      refunds: r.refunds, booking: r.booking, invoicing: r.invoices,
+      receipts: r.receipts, reports: r.reports,
+    };
+    chipRev = rev;
+  } catch (e) {
+    console.warn('[micros] チップ投影を更新できませんでした（直接投影で継続）: ' + e.message);
+  } finally {
+    chipRefreshing = false;
+  }
 }
 // <<< /BLOCK helpers
 
@@ -1148,6 +1193,25 @@ function createServer() {
 
 if (require.main === module) {
   const port = Number(process.env.PORT) || 8787;
+  // @why: [2026-12-21] 起動時の等価ゲート。チップ経由の状態と直接投影（rebuildAll）を実データで突き合わせ、
+  //   不整合はログに出す（STRICT=1 の時は起動を止める＝ズレた状態で本番に出ない）。
+  const bootGate = (async () => {
+    for (let i = 0; i < 50 && !microsMod; i++) await new Promise((r) => setTimeout(r, 100)); // 動的 import を待つ
+    if (!microsMod) return console.warn('[micros] チップ入口が読めないため等価ゲートをスキップ');
+    const store = new EventStore(eventsFile());
+    await refreshChipState(store);
+    const a = chipState, b = rebuildAll(store.allEvents(), new Date().toISOString());
+    const keys = ['remaining', 'contractPrice', 'unpaid', 'refunds', 'booking', 'invoicing', 'receipts', 'reports'];
+    const canon = (v) => JSON.stringify(v, Object.keys((typeof v === 'object' && v) || {}).sort());
+    const diffs = keys.filter((k) => canon(a?.[k]) !== canon(b?.[k]));
+    if (diffs.length) {
+      const msg = '[micros] 等価ゲート不整合: ' + diffs.join(',');
+      if (process.env.STRICT === '1') { console.error(msg); process.exit(1); }
+      console.warn(msg);
+    } else {
+      console.log('[micros] 等価ゲート OK（チップ経由の読み系を有効化）');
+    }
+  })().catch((e) => console.warn('[micros] 等価ゲート失敗: ' + e.message));
   createServer().listen(port, () => console.log(`teacher UI: http://localhost:${port}/teacher`));
 }
 

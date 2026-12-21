@@ -5,14 +5,16 @@
 import { defineChip } from "./v10/bus.mjs";
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
-const { projectInvoicing } = require("../projections/invoicing.js");
+const { projectInvoicing, projectReceipts } = require("../projections/invoicing.js");
+// @why: [2026-12-21] 領収投影（byReceiptId）をチップ出力へ追加。server.js の読み系をチップ経由に載せ替えるのに
+//   必要（byReceipt を直接投影と同じ形で返さないと /api/teacher/state の receipts join が崩れる）。
 const { projectRefunds } = require("../projections/refunds.js");
 const { projectUnpaid } = require("../projections/unpaid.js");
 const { projectContractPrice } = require("../projections/contractPrice.js");
 
 export const chipBilling = defineChip("m_billing", {
   in: ["list_events", "txt_now"],
-  out: ["obj_invoices", "obj_refunds", "obj_unpaid", "obj_contract_price"],
+  out: ["obj_invoices", "obj_refunds", "obj_unpaid", "obj_contract_price", "obj_receipts"],
   contract: {
     in: {
       list_events: (v) => Array.isArray(v),
@@ -23,12 +25,13 @@ export const chipBilling = defineChip("m_billing", {
       obj_refunds: (v) => v && typeof v === "object",
       obj_unpaid: (v) => v && typeof v === "object",
       obj_contract_price: (v) => v && typeof v === "object",
+      obj_receipts: (v) => v && typeof v === "object",
     },
   },
   examples: [
     {
       in: { list_events: [], txt_now: "2025-05-20T10:00:00+09:00" },
-      out: { obj_invoices: { byInvoice: {}, byStudent: {} }, obj_refunds: {}, obj_unpaid: {}, obj_contract_price: {} },
+      out: { obj_invoices: { byInvoice: {}, byStudent: {} }, obj_refunds: {}, obj_unpaid: {}, obj_contract_price: {}, obj_receipts: { byReceiptId: {} } },
     },
   ],
   run({ list_events, txt_now }) {
@@ -37,6 +40,7 @@ export const chipBilling = defineChip("m_billing", {
       obj_refunds: projectRefunds(list_events),
       obj_unpaid: projectUnpaid(list_events, txt_now),
       obj_contract_price: projectContractPrice(list_events),
+      obj_receipts: projectReceipts(list_events),
     };
   },
 });
