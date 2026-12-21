@@ -216,6 +216,18 @@ function withdrawCandidate(store, p, { at, actor } = {}) {
   const { booking } = buildView(store);
   const sub = booking.submissions[p.submissionId];
   if (!sub || sub.studentId !== p.studentId) throw new ApiError('NOT_FOUND', '申請が存在しない');
+  // @why: [2026-12-21] 生徒画面の「全候補撤回」は candidateId に 'all' を送る。旧実装は 'all' という
+  //   候補IDを探して NOT_WITHDRAWABLE になっており、撤回ボタンが常に失敗していた（ブラウザE2Eで検出）。
+  if (p.candidateId === 'all') {
+    const pend = sub.candidates.filter((x) => x.status === 'pending');
+    if (!pend.length) throw new ApiError('NOT_WITHDRAWABLE', '撤回できるのは未承認の候補のみ');
+    for (const c of pend) {
+      commit(store, draft(EVENT_TYPES.RESERVATION_WITHDRAWN, {
+        studentId: p.studentId, submissionId: p.submissionId, candidateId: c.candidateId,
+      }, { at, actor: actor || p.studentId, reason: '候補撤回', key: `withdraw:${c.candidateId}` }));
+    }
+    return { ok: true, withdrawn: pend.length };
+  }
   const c = sub.candidates.find((x) => x.candidateId === p.candidateId);
   if (!c || c.status !== 'pending') throw new ApiError('NOT_WITHDRAWABLE', '撤回できるのは未承認の候補のみ');
   return commit(store, draft(EVENT_TYPES.RESERVATION_WITHDRAWN, {

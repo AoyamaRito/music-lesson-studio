@@ -417,7 +417,7 @@ function renderPending(){
   if(!list.length){el.innerHTML='<p class="note">申請中の候補はありません。</p>';return;}
   el.innerHTML=list.map(a=>`
     <div class="row">
-      <div><div class="t">${a.minutes}分・候補${a.candidates.length}件</div><div class="meta">状態：申請中</div></div>
+      <div><div class="t">希望${a.hopeCount}回・候補${a.candidates.length}件</div><div class="meta">状態：申請中</div></div>
       ${a.canWithdraw?`<button class="act danger" data-withdraw="${a.applicationId}">全候補撤回</button>`:''}
     </div>`).join('');
 }

@@ -1083,6 +1083,9 @@ async function handleStudentApi(req, res, url, p) {
       .filter(([, sub]) => sub.studentId === sid)
       .map(([applicationId, sub]) => ({
         applicationId, status: 'SUBMITTED', hopeCount: sub.hopeCount,
+        // @why: [2026-12-21] canWithdraw を返していず、生徒画面の「全候補撤回」ボタンが一生出なかった
+        //   （ブラウザE2Eで検出）。pending 候補が残っている間だけ撤回できる。
+        canWithdraw: sub.candidates.some((c) => c.status === 'pending'),
         candidates: sub.candidates.filter((c) => c.status === 'pending').map((c) => ({ candidateId: c.candidateId, datetime: c.datetime, status: c.status })),
       }));
     return sendJson(res, 200, { confirmed: mine.reservations, pending });
