@@ -157,7 +157,9 @@ test('未払い: 月境界（Q03 仮実装）— 5日締切前後で phase が�
   const { projectUnpaid } = require('../src/projections/unpaid');
   const h = projectUnpaid(events, '2025-06-06T00:00:00+09:00').byStudent.S1;
   assert.equal(h.unpaid[0].phase, 'hard');
-  assert.equal(h.stopped, true);
+  // @why: [2026-12-21] 運用方針変更（オーナー指示）: 後払いを許すため、期限超過は自動停止しない。
+  //   phase は「期限超過・要確認」の情報ラベルとしてだけ使う（stopped は手動運用に委ねる）。
+  assert.equal(h.stopped, false);
 });
 
 test('未払い: 入金で解消、ADJUST（Q04 仮実装）で請求無効化・二重付与なし', () => {

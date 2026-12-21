@@ -85,7 +85,9 @@ function projectUnpaid(events, now) {
       amount: inv.amount - inv.paid,
       phase: hard ? 'hard' : 'soft',
     });
-    if (hard) s.stopped = true;
+    // @why: [2026-12-21] 運用方針（オーナー指示）: 未払いは後払いを許す。期限超過（hard）は
+    //   「先生に見せる要確認ラベル」に降格し、システムが自動で stopped（受講停止）にしない。
+    //   停止が必要な時は先生が手動で判断する（予約受付の遮断は別途・手動運用）。
   }
   return { byStudent };
 }

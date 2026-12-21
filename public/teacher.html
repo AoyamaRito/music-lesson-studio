@@ -497,10 +497,10 @@ function render() {
       (v.nextExpiry ? `<div class="stat"><div class="num" style="font-size:15px;padding-top:6px">${v.nextExpiry}</div><div class="lbl">最短期限</div></div>` : '')
     ).join('');
     const unpaidHtml = r.unpaid.length
-      ? r.unpaid.map((u) => `<span class="chip ${u.phase === 'hard' ? 'stopped' : 'pending'}">未払い ${u.month}: ${u.amount}円（${u.phase === 'hard' ? '停止中' : '猶予中'}）</span>`).join(' ')
+      ? r.unpaid.map((u) => `<span class="chip ${u.phase === 'hard' ? 'stopped' : 'pending'}">未払い ${u.month}: ${u.amount}円（${u.phase === 'hard' ? '期限超過・要確認' : '猶予中'}）</span>`).join(' ')
       : '<span class="muted">未払いなし</span>';
     rl.insertAdjacentHTML('beforeend', `<div class="card">
-      <h3>${esc(r.studentName)} ${r.stopped ? '<span class="chip stopped">未払い停止中・新規予約不可</span>' : '<span class="chip confirmed">契約中</span>'}</h3>
+      <h3>${esc(r.studentName)} ${r.stopped ? '<span class="chip stopped">未払い停止中（手動）</span>' : '<span class="chip confirmed">契約中</span>'}</h3>
       <div class="muted">契約: ${esc(r.contractStatus)} ／ 料金基準 ${esc(r.feeBasisId || '-')}</div>
       <div class="stats">${stats}</div>
       <div class="divider"></div>
