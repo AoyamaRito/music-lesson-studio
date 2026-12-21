@@ -588,6 +588,14 @@ async function loadBookings(){bookingData=await api('/api/me/bookings');renderCo
 // @why: 生徒は自分の予約・自分のNG・変更候補だけを見る。他者氏名・先生のNG理由は表示しない。
 // ============================================================
 const FRUIT_MARK = { open:'🟢', melon:'🍉', orange:'🍊', grape:'🍇', pear:'🍐', closed:'', ng:'🔴' };
+// @why: [2026-12-21] フルーツ絵文字だけでは種類の意味が伝わらないため、ホバー（title）で各フルーツの意味を出す。
+//   講師の都合の詳細（グループの内訳等）は仕様上生徒に見せず、絵文字が何を指すかの説明に留める。
+const FRUIT_TIP = {
+  melon:'🍉 スイカ枠：先生が「できれば避けたい」時間のグループ1。変更候補では後ろに回ります',
+  orange:'🍊 オレンジ枠：先生が「できれば避けたい」時間のグループ2。変更候補では後ろに回ります',
+  grape:'🍇 ブドウ枠：先生が「できれば避けたい」時間のグループ3。変更候補では後ろに回ります',
+  pear:'🍐 ナシ枠：先生が「できれば避けたい」時間のグループ4。変更候補では後ろに回ります',
+};
 let myNg = [];
 let myFruitSlots = {}; // slotKey → status（先生の枠状態。生徒には空き希望としてフルーツ表示）
 
@@ -612,7 +620,7 @@ $('#mySchedule').addEventListener('click',async(e)=>{
     box.innerHTML='<p class="note">期限が近い順（フルーツ枠＝できれば避けたい時間は後ろに回しています）：</p>'+
       r.candidates.map(c=>{
         const f=FRUIT_MARK[myFruitSlots[c.slotKey]]||'';
-        return `<div class="row"><div class="t">${fmt(c.datetime)}${f?` <span title="できれば避けたい時間">${f}</span>`:''}</div>
+        return `<div class="row"><div class="t">${fmt(c.datetime)}${f?` <span title="${FRUIT_TIP[myFruitSlots[c.slotKey]]||'できれば避けたい時間'}">${f}</span>`:''}</div>
           <button class="act primary" data-apply="${rid}" data-dt="${c.datetime}">この日時で変更申請</button></div>`;
       }).join('');
   }catch(err){box.innerHTML='<p class="note">候補の取得に失敗しました: '+esc(err.message)+'</p>';}
