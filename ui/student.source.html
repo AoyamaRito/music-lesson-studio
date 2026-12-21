@@ -358,7 +358,7 @@ function renderConfirmed(){
   el.innerHTML=list.map(r=>`
     <div class="row">
       <div><div class="t">${fmt(r.datetime)}（${r.minutes}分）</div>
-        <div class="meta">無料取消：${r.freeCancel&&r.freeCancel.canFreeCancel?'可':'不可'}（締切 ${r.freeCancel?fmt(r.freeCancel.deadline):'-'}）</div></div>
+        <div class="meta">無料取消：${freeCancelOf(r).canFreeCancel?'可':'不可'}（締切 ${r.freeCancelDeadline?fmt(r.freeCancelDeadline):'-'}）</div></div>
       <div>
         <button class="act" data-change="${r.reservationId}">変更</button>
         <button class="act danger" data-cancel="${r.reservationId}">取消</button>
@@ -379,8 +379,8 @@ $('#confirmedList').addEventListener('click',async(e)=>{
   const t=e.target;
   if(t.dataset.cancel){
     const r=((bookingData||{}).confirmed||[]).find(x=>x.reservationId===t.dataset.cancel);
-    if(r&&r.freeCancel&&!r.freeCancel.canFreeCancel){
-      if(!confirm('無料取消期限（'+fmt(r.freeCancel.deadline)+'）を過ぎています。取消しますか？'))return;
+    if(r&&freeCancelOf(r).deadline&&!freeCancelOf(r).canFreeCancel){
+      if(!confirm('無料取消期限（'+fmt(r.freeCancelDeadline)+'）を過ぎています。取消しますか？'))return;
     }else if(!confirm('この予約を取消しますか？（無料）'))return;
     try{await api('/api/bookings/'+t.dataset.cancel,{method:'DELETE'});await loadBookings();}catch(err){alert('取消失敗: '+err.message);}
   }
@@ -394,7 +394,7 @@ $('#confirmedList').addEventListener('click',async(e)=>{
     const box=document.createElement('div');
     box.style.cssText='background:#f7f6f4;border:1px solid #c9c6c0;border-top:4px solid #131417;max-width:360px;width:100%;padding:24px';
     const pre=r.datetime.slice(0,16);
-    box.innerHTML='<h3 style="margin:0 0 10px;font-size:16px;">変更先を指定</h3><p style="font-size:12px;color:#7c7f81;margin:0 0 12px;">無料取消締切: '+fmt(r.freeCancel&&r.freeCancel.deadline)+'</p>';
+    box.innerHTML='<h3 style="margin:0 0 10px;font-size:16px;">変更先を指定</h3><p style="font-size:12px;color:#7c7f81;margin:0 0 12px;">無料取消締切: '+fmt(r.freeCancelDeadline)+'</p>';
     box.appendChild(inp); const btns=document.createElement('div');
     btns.style.cssText='display:flex;gap:8px;margin-top:14px';
     const ok=document.createElement('button'); ok.textContent='この日時で申請';
@@ -428,6 +428,9 @@ $('#btnSubmit').addEventListener('click',async(e)=>{
   btn.disabled=false;
 });
 
+// @why: [2026-12-21] API の実形状は freeCancelDeadline（ISO文字列・1本）。旧 UI が想定した
+// freeCancel{canFreeCancel,deadline} オブジェクトは存在せず、取消可否と締切が常に不正な表示だった。
+function freeCancelOf(r){ const d=r&&r.freeCancelDeadline?new Date(r.freeCancelDeadline):null; return { deadline:(r&&r.freeCancelDeadline)||null, canFreeCancel:!!d&&d.getTime()>Date.now() }; }
 /* @why: [2026-12-13] 精査で判明した不一致の修正。API は {month, amount, paidAmount, status} を返すのに
    画面は {targetMonth, items, payment.status} を読んでいたため、請求一覧が「undefined月分」で描画に失敗し
    空のまま、入金履歴用の /api/me/payments は存在せず常に空だった。API の実形状に合わせる（表示の構成は変えない）。 */

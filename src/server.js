@@ -1192,7 +1192,8 @@ function createServer() {
 }
 
 if (require.main === module) {
-  const port = Number(process.env.PORT) || 8787;
+  // @why: [2026-12-21] PORT=0（OSに任せる）が falsy で 8787 に握り潰され、テスト並列実行時に複数サーバが同一ポートへ競合していた。
+  const port = process.env.PORT !== undefined ? Number(process.env.PORT) : 8787;
   // @why: [2026-12-21] 起動時の等価ゲート。チップ経由の状態と直接投影（rebuildAll）を実データで突き合わせ、
   //   不整合はログに出す（STRICT=1 の時は起動を止める＝ズレた状態で本番に出ない）。
   const bootGate = (async () => {
@@ -1212,7 +1213,11 @@ if (require.main === module) {
       console.log('[micros] 等価ゲート OK（チップ経由の読み系を有効化）');
     }
   })().catch((e) => console.warn('[micros] 等価ゲート失敗: ' + e.message));
-  createServer().listen(port, () => console.log(`teacher UI: http://localhost:${port}/teacher`));
+  createServer().listen(port, function () {
+    // @why: [2026-12-21] PORT=0 のときは実際に割り当てられたポートを表示する（0 のままでは接続できない）。
+    const actual = this.address().port;
+    console.log(`teacher UI: http://localhost:${actual}/teacher`);
+  });
 }
 
 module.exports = { createServer, apiGetState };
