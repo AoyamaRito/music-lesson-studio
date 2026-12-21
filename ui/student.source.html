@@ -443,22 +443,57 @@ function renderPayments(d){
     <div class="row"><div class="t">${esc(p.paidOn)}</div><span class="meta">¥${p.amount}・${esc(payMethodLabel(p.method))}</span></div>`).join('')||'<p class="note">入金履歴はありません。</p>';
 }
 
+// @why: [2026-12-21] 通知の実バグ修正。旧実装は serviceWorker.register() を一度も呼ばずに
+//   navigator.serviceWorker.ready を await していたため永久に未解決（＝5秒待って諦める）、
+//   さらに VAPID 公開鍵なしで subscribe していたため、成功しても失敗する作りだった。
+//   登録 → 鍵取得 → 購読 の順に直し、失敗は「許可済み」と偽らずに画面へ出す。
+function b64urlToBytes(b64){
+  const pad='='.repeat((4-b64.length%4)%4);
+  const raw=atob((b64+pad).replace(/-/g,'+').replace(/_/g,'/'));
+  return Uint8Array.from(raw,c=>c.charCodeAt(0));
+}
+async function ensureServiceWorker(){
+  if(!('serviceWorker' in navigator)) throw new Error('この端末はサービスワーカーに対応していません');
+  const reg=await navigator.serviceWorker.register('/sw.js');
+  // ready は SW が有効化されるまで解決しない。永久に待たせず、時間切れを明示する。
+  await Promise.race([
+    navigator.serviceWorker.ready,
+    new Promise((_,rej)=>setTimeout(()=>rej(new Error('サービスワーカーの起動がタイムアウトしました')),10000)),
+  ]);
+  return reg.active || reg.waiting || reg.installing;
+}
+async function subscribePush(){
+  const sw=await ensureServiceWorker();
+  const reg=await navigator.serviceWorker.ready;
+  if(!sw) throw new Error('サービスワーカーが有効になりませんでした');
+  const existing=await reg.pushManager.getSubscription();
+  if(existing){
+    await api('/api/me/push-subscribe',{method:'POST',body:JSON.stringify({subscription:existing.toJSON()})});
+    return existing;
+  }
+  const key=await api('/api/push/public-key');
+  if(!key||!key.publicKey) throw new Error('配信サーバの公開鍵を取得できませんでした');
+  const sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:b64urlToBytes(key.publicKey)});
+  await api('/api/me/push-subscribe',{method:'POST',body:JSON.stringify({subscription:sub.toJSON()})});
+  return sub;
+}
 /* PWA通知（iOS: タップ起点のみ許可リクエスト可） */
 $('#btnNotify').addEventListener('click',async()=>{
   if(!('Notification' in window)){$('#notifyState').textContent='この環境では通知を使えません';return;}
-  let perm=await Notification.requestPermission();
-  if(perm==='granted'){
-    $('#notifyState').textContent='通知：許可済み';
-    if('serviceWorker' in navigator){
-      try{
-        const reg=await navigator.serviceWorker.ready;
-        const sub=await reg.pushManager.subscribe({userVisibleOnly:true});
-        await api('/api/me/push-subscribe',{method:'POST',body:JSON.stringify({subscription:sub.toJSON()})});
-      }catch(e){/* 購読登録の失敗は通知許可の成否に影響させない */}
+  const btn=$('#btnNotify'); btn.disabled=true;
+  try{
+    const perm=await Notification.requestPermission();
+    if(perm!=='granted'){
+      $('#notifyState').textContent='通知：未許可（ブラウザの設定から許可してください）';
+      return;
     }
-  }else{$('#notifyState').textContent='通知：未許可（5手順を確認してください）';}
+    // 許可だけでは通知は届かない。購読が成立して初めて「受け取れる」ので、成功時だけそう書く。
+    await subscribePush();
+    $('#notifyState').textContent='通知：この端末で受け取れます';
+  }catch(e){
+    $('#notifyState').textContent='通知：設定できませんでした（'+(e&&e.message?e.message:e)+'）';
+  }finally{ btn.disabled=false; }
 });
-
 async function loadAll(){
   if (!SID) { SID = loadSid(); }
   if (!SID) { showStudentLogin(); $('#nextConfirmed').textContent='生徒ログインが必要です'; return; }

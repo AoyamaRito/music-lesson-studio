@@ -26,6 +26,12 @@ function loadVapid(dataDir) {
     return v;
   }
 }
+
+// >>> BLOCK publicKeyOf type=function
+/** クライアントの pushManager.subscribe({applicationServerKey}) に渡す VAPID 公開鍵。
+ *  2026-12-21 追加: これが無く、クライアントは鍵なしで subscribe しようとして必ず失敗していた。 */
+function publicKeyOf(dataDir) { return loadVapid(dataDir).publicKey; }
+// <<< /BLOCK publicKeyOf
 // <<< /BLOCK loadVapid
 
 // >>> BLOCK createPusher type=function
@@ -75,6 +81,6 @@ function createPusher(dataDir, opts = {}) {
 // <<< /BLOCK createPusher
 // >>> BLOCK footer type=footer
 
-module.exports = { createPusher, loadVapid };
+module.exports = { createPusher, loadVapid, publicKeyOf };
 
 // <<< /BLOCK footer

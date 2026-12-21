@@ -215,7 +215,9 @@ function apiGetState() {
 
   const invoices = Object.values(state.invoicing.byInvoice).map((inv) => ({
     ...inv, studentName: nameOf(inv.studentId),
-    receipts: inv.receiptIds.map((rid) => state.receipts.byReceipt[rid]).filter(Boolean),
+    // @why: [2026-12-21] 投影の鍵名は byReceiptId（byReceipt は存在しない）。undefined への添字
+    //   アクセスで /api/teacher/state が 500 になっていた実バグ。
+    receipts: inv.receiptIds.map((rid) => state.receipts.byReceiptId[rid]).filter(Boolean),
   }));
 
   // UX: ダッシュボード最上部に「次のレッスン」を大きく出すための1件（未来の最接近の確定枠）
@@ -907,6 +909,26 @@ async function handle(req, res) {
         }
       }
       return serve('student.html');
+    }
+    // @why: [2026-12-21] 通知（PWA プッシュ）が機能していなかった実バグの修正。
+    //   これまで /sw.js が配信されず（404）、クライアントも register() を呼んでいなかったため
+    //   navigator.serviceWorker.ready が永久に未解決 → 購読が黙って失敗していた。
+    //   SW 本体を配信し、VAPID 公開鍵（公開情報・秘密鍵ではない）を返して subscribe を可能にする。
+    if (req.method === 'GET' && p === '/sw.js') {
+      const js = fs.readFileSync(path.join(PUBLIC_DIR, 'sw.js'), 'utf8');
+      res.writeHead(200, {
+        'Content-Type': 'application/javascript; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'Service-Worker-Allowed': '/',
+        'X-Content-Type-Options': 'nosniff',
+      });
+      return res.end(js);
+    }
+    if (req.method === 'GET' && p === '/api/push/public-key') {
+      // VAPID 公開鍵はクライアントが subscribe に使う公開値。配布しても秘密は漏れない。
+      const vapid = require('./notifications/pusher').publicKeyOf(dataDir());
+      res.setHeader('Cache-Control', 'no-store');
+      return sendJson(res, 200, { publicKey: vapid });
     }
     if (req.method === 'GET' && p === '/api/teacher/state') {
       if (!teacherAuthed) return guardTeacher();
