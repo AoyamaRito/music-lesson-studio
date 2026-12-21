@@ -97,10 +97,6 @@ button.act.primary:hover{background:#c1121f;border-color:#c1121f;}
   <div class="next" id="nextConfirmed">読み込み中…</div>
 </header>
 <nav class="tabs" role="tablist">
-  <button role="tab" aria-selected="true" data-tab="home">残数・予約</button>
-  <button role="tab" aria-selected="false" data-tab="bookings">予約一覧</button>
-  <button role="tab" aria-selected="false" data-tab="schedule">自分の予定表</button>
-  <button role="tab" aria-selected="false" data-tab="invoices">請求・入金</button>
   <button role="tab" aria-selected="true" data-tab="home" data-tip="残数の確認と新しいレッスンの予約申請ができます">残数・予約</button>
   <button role="tab" aria-selected="false" data-tab="bookings" data-tip="確定済みの予約と、まだ承認待ちの申請候補の一覧">予約一覧</button>
   <button role="tab" aria-selected="false" data-tab="schedule" data-tip="ご自身のレッスン予定とNG時間の一覧です">自分の予定表</button>
@@ -115,13 +111,10 @@ button.act.primary:hover{background:#c1121f;border-color:#c1121f;}
     <div class="card">
       <h2>残数（3区分・両画面一致）</h2>
       <div class="prod-toggle">
-        <button id="p60" aria-pressed="true">60分</button>
         <button id="p60" aria-pressed="true" data-tip="表示を60分コマに切り替えます">60分</button>
         <button id="p120" aria-pressed="false" data-tip="表示を120分（2コマ続け）に切り替えます">120分</button>
       </div>
       <div class="remain-grid">
-        <div class="remain"><div class="num" id="rBookable">-</div><div class="lbl">これから予約できる</div></div>
-        <div class="remain"><div class="num" id="rReserved">-</div><div class="lbl">予約済み</div></div>
         <div class="remain" data-tip="有効な契約残で、まだ予約に使える回数"><div class="num" id="rBookable">-</div><div class="lbl">これから予約できる</div></div>
         <div class="remain" data-tip="すでに確定・予定に入っているレッスンの回数"><div class="num" id="rReserved">-</div><div class="lbl">予約済み</div></div>
         <div class="remain" data-tip="「これから予約できる＋予約済み」の合計です"><div class="num" id="rTotal">-</div><div class="lbl">未消化の合計</div></div>
@@ -132,8 +125,6 @@ button.act.primary:hover{background:#c1121f;border-color:#c1121f;}
     <div class="card">
       <h2>予約申請（候補提出）</h2>
       <ul class="cand-list" id="candList">
-        <li><input type="datetime-local" aria-label="候補日時1"></li>
-        <li><input type="datetime-local" aria-label="候補日時2"></li>
         <li><input type="datetime-local" aria-label="候補日時1" data-tip="第1候補の希望日時を選びます（複数あるほど承認されやすい）"></li>
         <li><input type="datetime-local" aria-label="候補日時2" data-tip="第2候補。上の候補が使えない場合の次の希望"></li>
         <li><input type="datetime-local" aria-label="候補日時3" data-tip="第3候補。締切は授業2日前 17:00（日本時間）"></li>
@@ -622,7 +613,7 @@ $('#btnNgAdd').addEventListener('click',async()=>{
 loadAll();
 // @why: [ホバー説明] data-tip 属性の要素にホバーすると短文の説明を出す。対象は属性を足すだけで増える
 (function(){
-  var tip=document.createElement('div');
+  var tip=document.createElement("div");
   tip.className='ui-tip';tip.hidden=true;document.body.appendChild(tip);
   function show(el){
     var t=el.closest?el.closest('[data-tip]'):null;
@@ -648,7 +639,7 @@ loadAll();
       cur=el||null;
       if(cur){cur.style.position=cur.style.position||'relative';cur.classList.add('ui-next');}
     },
-    clear:function(){if(cur){cur.classList.remove('ui-next');cur=null;}}
+    clear:function(){if(cur){cur.classList.remove("ui-next");cur=null;}}
   };
   document.addEventListener('pointerdown',function(e){
     if(cur&&e.target.closest&&e.target.closest('.ui-next'))window.uiNext.clear();

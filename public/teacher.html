@@ -220,17 +220,11 @@
       <span class="today-label" id="today-label"></span>
       <span class="updated" id="updated-label"></span>
       <span class="head-actions">
-        <button class="auto-toggle" id="auto-toggle" type="button">自動更新 ON</button>
         <button class="auto-toggle" id="auto-toggle" type="button" data-tip="ONにすると新しい申請を自動で再読み込みします">自動更新 ON</button>
         <a class="student-link" href="/student" data-tip="生徒用の画面を別タブで開きます">生徒画面へ →</a>
       </span>
     </div>
     <nav>
-      <button data-tab="dashboard" class="active">① ダッシュボード</button>
-      <button data-tab="approvals">② 予約承認待ち <span class="nav-badge" id="nav-approvals" hidden>0</span></button>
-      <button data-tab="remaining">③ 残数・期限</button>
-      <button data-tab="billing">④ 請求・入金 <span class="nav-badge warn" id="nav-billing" hidden>0</span></button>
-      <button data-tab="students">⑤ 生徒マスタ</button>
       <button data-tab="dashboard" class="active" data-tip="今日の状況と承認待ち・未払いのまとめ">① ダッシュボード</button>
       <button data-tab="approvals" data-tip="生徒から届いた予約申請の承認・却下">② 予約承認待ち <span class="nav-badge" id="nav-approvals" hidden>0</span></button>
       <button data-tab="remaining" data-tip="生徒ごとの残数と期限切れの確認">③ 残数・期限</button>
@@ -312,8 +306,6 @@
         <label class="f">曜日<select id="bulk-weekday"></select></label>
         <label class="f">開始<select id="bulk-start"></select></label>
         <label class="f">終了<select id="bulk-end"></select></label>
-        <button class="btn primary" id="bulk-open">この時間を開く</button>
-        <button class="btn quiet" id="bulk-close">この時間を閉じる（🔒）</button>
         <button class="btn primary" id="bulk-open" data-tip="指定した曜日・時間帯の枠をまとめて受付可能（🟢）にします">この時間を開く</button>
         <button class="btn quiet" id="bulk-close" data-tip="指定した時間帯の枠を閉じます（予約済みの枠は保護されます）">この時間を閉じる（🔒）</button>
         <button class="btn quiet" id="bulk-reset" data-tip="表示中の月の閉じた枠をすべて受付可能に戻します">表示中の月をすべて🟢に戻す</button>
@@ -1254,7 +1246,7 @@ refresh(); setupAuto();
 const ss = $('#student-search'); if (ss) ss.addEventListener('input', () => render());
 // @why: [ホバー説明] data-tip 属性の要素にホバーすると短文の説明を出す。対象は属性を足すだけで増える
 (function(){
-  var tip=document.createElement('div');
+  var tip=document.createElement("div");
   tip.className='ui-tip';tip.hidden=true;document.body.appendChild(tip);
   function show(el){
     var t=el.closest?el.closest('[data-tip]'):null;
@@ -1280,7 +1272,7 @@ const ss = $('#student-search'); if (ss) ss.addEventListener('input', () => rend
       cur=el||null;
       if(cur){cur.style.position=cur.style.position||'relative';cur.classList.add('ui-next');}
     },
-    clear:function(){if(cur){cur.classList.remove('ui-next');cur=null;}}
+    clear:function(){if(cur){cur.classList.remove("ui-next");cur=null;}}
   };
   document.addEventListener('pointerdown',function(e){
     if(cur&&e.target.closest&&e.target.closest('.ui-next'))window.uiNext.clear();
